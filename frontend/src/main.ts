@@ -10,7 +10,7 @@ import { Window } from '@wailsio/runtime'
 import { useSettingsStore } from './stores/settingsStore'
 import { setLocale } from './i18n'
 
-Window.SetTitle('uniTerm')
+Window.SetTitle('OpsBox')
 
 // Set ElDialog draggable by default
 if (ElDialog.props) {

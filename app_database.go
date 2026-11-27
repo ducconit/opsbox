@@ -305,15 +305,23 @@ func (a *App) DBUpdateRowsAtomic(sessionID, dbName, tableName string, updates []
 }
 
 func (a *App) DBPreviewCSV(path string) (*database.CSVPreview, error) {
-	return database.PreviewCSV(path)
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return nil, err
+	}
+	return database.PreviewCSV(confined)
 }
 
 func (a *App) DBImportCSV(sessionID, dbName, tableName, path string, mapping []database.CSVColumnMapping) (int, error) {
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return 0, err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return 0, err
 	}
-	return database.ImportCSV(p, ds.DB(), dbName, tableName, path, mapping)
+	return database.ImportCSV(p, ds.DB(), dbName, tableName, confined, mapping)
 }
 
 func (a *App) AddColumn(sessionID string, dbName string, tableName string, col database.ColumnDef) error {

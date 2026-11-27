@@ -219,6 +219,24 @@ func touchWebActivity() {
 	lastWebActivityNano.Store(time.Now().UnixNano())
 }
 
+// requireAdminToken enforces the gateway-only UNITERM_WORKER_ADMIN_TOKEN on
+// sensitive credential lifecycle endpoints (/credentials/rekey, /credentials/reset).
+// Fails closed when UNITERM_WORKER_ADMIN_TOKEN is unset so browser-proxied or
+// unauthenticated calls cannot invoke these endpoints directly.
+func (s *WebStreamService) requireAdminToken(w http.ResponseWriter, r *http.Request) bool {
+	want := os.Getenv("UNITERM_WORKER_ADMIN_TOKEN")
+	if want == "" {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return false
+	}
+	got := r.Header.Get("X-Uniterm-Admin-Token")
+	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
 // ServeHTTP routes "/api/web/*" requests.
 func (s *WebStreamService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Shared-secret check: when the gateway spawned this worker it passed a
@@ -247,8 +265,14 @@ func (s *WebStreamService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case subPath == "/credentials/status" && r.Method == http.MethodGet:
 		s.handleCredentialsStatus(w, r)
 	case subPath == "/credentials/rekey" && r.Method == http.MethodPost:
+		if !s.requireAdminToken(w, r) {
+			return
+		}
 		s.handleCredentialsRekey(w, r)
 	case subPath == "/credentials/reset" && r.Method == http.MethodPost:
+		if !s.requireAdminToken(w, r) {
+			return
+		}
 		s.handleCredentialsReset(w, r)
 	case subPath == "/activity" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]any{"lastActivityNano": lastWebActivityNano.Load()})
@@ -859,7 +883,7 @@ func (s *WebStreamService) handleCredentialsRekey(w http.ResponseWriter, r *http
 // reset: the login password and the master password are one and the same in
 // server mode, so resetting the login password destroys the data key.
 func (s *WebStreamService) handleCredentialsReset(w http.ResponseWriter, _ *http.Request) {
-	if err := s.unitermApp.ResetCredentials(); err != nil {
+	if err := s.unitermApp.resetCredentialsInternal(); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}

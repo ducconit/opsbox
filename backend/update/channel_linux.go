@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 )
 
-// dpkgListPath is the dpkg file list for the uniterm package
-// (the release workflow packages it with nfpm as "name: uniterm").
-const dpkgListPath = "/var/lib/dpkg/info/uniterm.list"
+// dpkgListPath is the dpkg file list for the opsbox package
+// (the release workflow packages it with nfpm as "name: opsbox").
+const dpkgListPath = "/var/lib/dpkg/info/opsbox.list"
 
 // detectChannel reports ChannelDeb/ChannelRPM when the running executable was
-// installed by the system package manager (/usr/bin/uniterm is root-owned, so
+// installed by the system package manager (/usr/bin/opsbox is root-owned, so
 // replacing it in place fails), and ChannelPortable for the tar.gz binary.
 func detectChannel() Channel {
 	exe, err := os.Executable()

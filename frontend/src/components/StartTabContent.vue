@@ -12,7 +12,7 @@
 
     <div class="start-content" :style="contentStyle">
       <!-- Branding -->
-      <div class="start-brand" v-show="!searchQuery.trim() && startPage.showLogo !== false">uniTerm</div>
+      <div class="start-brand" v-show="!searchQuery.trim() && startPage.showLogo !== false">OpsBox</div>
 
       <!-- Search row -->
     <div class="start-search-row">

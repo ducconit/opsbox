@@ -12,12 +12,14 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/ys-ll/uniterm/backend/container"
 	"github.com/ys-ll/uniterm/backend/k8s"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 )
 
@@ -34,6 +36,9 @@ func (a *App) TestConnection(config session.ConnectionConfig) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := a.confineConnectionConfig(&mc); err != nil {
+		return "", err
+	}
 
 	switch mc.Type {
 	case "k8s":
@@ -41,6 +46,9 @@ func (a *App) TestConnection(config session.ConnectionConfig) (string, error) {
 	case "container":
 		return a.testContainerConnection(mc)
 	default:
+		if serverMode && mc.Type == "database" && strings.EqualFold(mc.DBType, "sqlite") && !serverpolicy.Current().Allows(serverpolicy.GroupLocalFilesystem) {
+			return "", fmt.Errorf("server mode: sqlite databases are disabled by server policy")
+		}
 		// Honor the jump-host tunnel exactly like a real session connect
 		// (CreateSession): establish the local forward first, point the
 		// probe at the listener, then tear the tunnel down when done.
@@ -67,6 +75,9 @@ func (a *App) testContainerConnection(config session.ConnectionConfig) (string, 
 	rt := container.Runtime(config.ContainerRuntime)
 
 	if config.ContainerTransport == "local" {
+		if err := a.requireServerGroup(serverpolicy.GroupWorkerDocker); err != nil {
+			return "", err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		runner := container.NewLocalRunner()
@@ -100,6 +111,9 @@ func (a *App) testContainerConnection(config session.ConnectionConfig) (string, 
 			return "", err
 		}
 		sshCfg = &m
+	}
+	if err := a.confineConnectionConfig(sshCfg); err != nil {
+		return "", err
 	}
 
 	// Mirror ContainerConnect: honor the referenced connection's own jump-host
@@ -140,7 +154,11 @@ func (a *App) testK8sConnection(config session.ConnectionConfig) (string, error)
 	sourceIsPath := config.K8sConfigInline == ""
 	source := config.K8sConfigInline
 	if sourceIsPath {
-		source = config.K8sConfigPath
+		confined, err := a.confineServerPath(config.K8sConfigPath)
+		if err != nil {
+			return "", err
+		}
+		source = confined
 	}
 	raw, err := readKubeconfigSource(source, sourceIsPath)
 	if err != nil {

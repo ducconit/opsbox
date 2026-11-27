@@ -17,7 +17,7 @@ func (m *Manager) applyPlatform(pend *PendingUpdate, onProgress func(Progress)) 
 	case "installer":
 		return launchInstallerUpdate(pend, onProgress)
 	case "portable":
-		if err := applyBinary(pend.NewBinary, onProgress); err != nil {
+		if err := applyBinary(pend.NewBinary, pend.BinarySHA256, onProgress); err != nil {
 			return err
 		}
 		return copyPlugins(pend.StageDir)
@@ -73,6 +73,9 @@ func copyPlugins(stage string) error {
 //   - Silent installs skip the MUI finish page, so MUI_FINISHPAGE_RUN never
 //     fires — the script relaunches the app explicitly.
 func launchInstallerUpdate(pend *PendingUpdate, onProgress func(Progress)) error {
+	if err := verifyStagedFile(pend.FilePath, pend.Asset.SHA256); err != nil {
+		return err
+	}
 	if onProgress != nil {
 		onProgress(Progress{Phase: "applying", Total: -1, Message: "installer-launched"})
 	}
@@ -86,7 +89,7 @@ func launchInstallerUpdate(pend *PendingUpdate, onProgress func(Progress)) error
 	script := filepath.Join(pend.StageDir, "updater.cmd")
 	content := fmt.Sprintf(`@echo off
 :waitloop
-tasklist /FI "IMAGENAME eq uniTerm.exe" 2>nul | find /I "uniTerm.exe" >nul
+tasklist /FI "IMAGENAME eq OpsBox.exe" 2>nul | find /I "OpsBox.exe" >nul
 if not errorlevel 1 (
   timeout /t 1 /nobreak >nul
   goto waitloop

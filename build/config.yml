@@ -5,12 +5,12 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "uniTerm"
-  productName: "uniTerm"
-  productIdentifier: "net.uniterm.uniterm"
-  description: "uniTerm - a multi-protocol remote connection terminal"
-  copyright: "(c) uniTerm"
-  comments: "uniTerm"
+  companyName: "DNT (ducconit)"
+  productName: "OpsBox"
+  productIdentifier: "io.github.ducconit.opsbox"
+  description: "OpsBox - Local-First DevOps Workspace"
+  copyright: "(c) DNT (https://github.com/ducconit) — based on ys-ll/uniterm, Apache-2.0"
+  comments: "OpsBox"
   version: "0.1.0"
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension

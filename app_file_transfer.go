@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
@@ -118,6 +119,18 @@ func (a *App) SftpListRemote(sessionID, dir string) (session.FileListResult, err
 }
 
 func (a *App) SftpListLocal(sessionID, dir string) (session.FileListResult, error) {
+	if serverMode && strings.TrimSpace(dir) == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dir = home
+		}
+	}
+	if dir != "" {
+		confined, err := a.confineServerPath(dir)
+		if err != nil {
+			return session.FileListResult{}, err
+		}
+		dir = confined
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return session.FileListResult{}, err
@@ -134,6 +147,18 @@ func (a *App) SftpChangeRemoteDir(sessionID, dir string) (session.FileListResult
 }
 
 func (a *App) SftpChangeLocalDir(sessionID, dir string) (session.FileListResult, error) {
+	if serverMode && strings.TrimSpace(dir) == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dir = home
+		}
+	}
+	if dir != "" {
+		confined, err := a.confineServerPath(dir)
+		if err != nil {
+			return session.FileListResult{}, err
+		}
+		dir = confined
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return session.FileListResult{}, err
@@ -197,35 +222,55 @@ func (a *App) SftpChmod(sessionID, path, mode string) error {
 }
 
 func (a *App) SftpLocalRemove(sessionID, path string, recursive bool) error {
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
 	}
-	return fs.LocalRemove(path, recursive)
+	return fs.LocalRemove(confined, recursive)
 }
 
 func (a *App) SftpLocalRename(sessionID, oldPath, newPath string) error {
+	confinedOld, err := a.confineServerPath(oldPath)
+	if err != nil {
+		return err
+	}
+	confinedNew, err := a.confineServerPath(newPath)
+	if err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
 	}
-	return fs.LocalRename(oldPath, newPath)
+	return fs.LocalRename(confinedOld, confinedNew)
 }
 
 func (a *App) SftpLocalMkdir(sessionID, dir string) error {
+	confined, err := a.confineServerPath(dir)
+	if err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
 	}
-	return fs.LocalMkdir(dir)
+	return fs.LocalMkdir(confined)
 }
 
 func (a *App) SftpLocalGetContent(sessionID, localPath string) (string, error) {
+	confined, err := a.confineServerPath(localPath)
+	if err != nil {
+		return "", err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return "", err
 	}
-	content, err := fs.LocalGetContent(localPath)
+	content, err := fs.LocalGetContent(confined)
 	if err != nil {
 		return "", err
 	}
@@ -233,6 +278,10 @@ func (a *App) SftpLocalGetContent(sessionID, localPath string) (string, error) {
 }
 
 func (a *App) SftpLocalPutContent(sessionID, localPath, contentBase64, encoding string) error {
+	confined, err := a.confineServerPath(localPath)
+	if err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -246,31 +295,51 @@ func (a *App) SftpLocalPutContent(sessionID, localPath, contentBase64, encoding 
 	if err != nil {
 		return err
 	}
-	return fs.LocalPutContent(localPath, content)
+	return fs.LocalPutContent(confined, content)
 }
 
 func (a *App) SftpLocalCopy(sessionID, oldPath, newPath string) error {
+	confinedOld, err := a.confineServerPath(oldPath)
+	if err != nil {
+		return err
+	}
+	confinedNew, err := a.confineServerPath(newPath)
+	if err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
 	}
-	return fs.LocalCopy(oldPath, newPath)
+	return fs.LocalCopy(confinedOld, confinedNew)
 }
 
 func (a *App) SftpLocalMove(sessionID, oldPath, newPath string) error {
+	confinedOld, err := a.confineServerPath(oldPath)
+	if err != nil {
+		return err
+	}
+	confinedNew, err := a.confineServerPath(newPath)
+	if err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
 	}
-	return fs.LocalMove(oldPath, newPath)
+	return fs.LocalMove(confinedOld, confinedNew)
 }
 
 func (a *App) SftpGet(sessionID, remotePath, localPath string, recursive bool) (string, error) {
+	confined, err := a.confineServerPath(localPath)
+	if err != nil {
+		return "", err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return "", err
 	}
-	return fs.Get(remotePath, localPath, recursive)
+	return fs.Get(remotePath, confined, recursive)
 }
 
 func (a *App) SftpCancelTransfer(sessionID, taskID string) error {
@@ -298,6 +367,11 @@ func (a *App) SftpResumeTransfer(sessionID, taskID string) error {
 }
 
 func (a *App) SftpPut(sessionID, localPath, remotePath string, recursive bool) (string, error) {
+	confined, err := a.confineServerPath(localPath)
+	if err != nil {
+		return "", err
+	}
+	localPath = confined
 	// Auto-detect directories so drag-dropping a folder works even when
 	// the caller passes recursive=false (single-file upload API).
 	if !recursive {
@@ -478,6 +552,9 @@ func writeExtEditTemp(dir, stem string, sum []byte, ext string, content []byte) 
 // file path is appended as the final argument. Returns immediately once the
 // editor has launched; progress is reported via "sftp:extedit" Wails events.
 func (a *App) SftpOpenExternalEditor(sessionID, remotePath, editorCmd string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupExternalEditor); err != nil {
+		return err
+	}
 	if strings.TrimSpace(editorCmd) == "" {
 		return errors.New("no external editor configured")
 	}
@@ -530,6 +607,9 @@ func (a *App) SftpOpenExternalEditor(sessionID, remotePath, editorCmd string) er
 // auto-upload watcher as the external editor is armed, so whatever the picked
 // application saves is pushed back to the remote path.
 func (a *App) SftpOpenWithSystem(sessionID, remotePath string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupExternalEditor); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -555,10 +635,17 @@ func (a *App) SftpOpenWithSystem(sessionID, remotePath string) error {
 // "local" pane: no temp copy and no auto-upload — the file already lives on
 // disk and is edited in place.
 func (a *App) OpenWithSystemLocal(localPath string) error {
-	if strings.TrimSpace(localPath) == "" {
+	if err := a.requireServerGroup(serverpolicy.GroupExternalEditor); err != nil {
+		return err
+	}
+	confined, err := a.confineServerPath(localPath)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(confined) == "" {
 		return errors.New("empty local path")
 	}
-	return a.openWithSystem(localPath)
+	return a.openWithSystem(confined)
 }
 
 // emitExtEditStarted pushes the "sftp:extedit" started event shared by both
@@ -621,6 +708,14 @@ func (a *App) startExtEditWatcher(sessionID, remotePath string, fs fileTransferS
 // temp copy or auto-upload is involved: the file already lives on disk, so the
 // editor edits it in place and the launch returns immediately.
 func (a *App) OpenExternalEditorLocal(localPath, editorCmd string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupExternalEditor); err != nil {
+		return err
+	}
+	confined, err := a.confineServerPath(localPath)
+	if err != nil {
+		return err
+	}
+	localPath = confined
 	if strings.TrimSpace(editorCmd) == "" {
 		return errors.New("no external editor configured")
 	}

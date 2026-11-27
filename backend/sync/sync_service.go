@@ -593,7 +593,7 @@ func (s *SyncService) pushLocalConfig(repo *GitRepo, encKey []byte, username, to
 		s.updateLastSyncResult("failed", fmt.Sprintf("encrypt files: %v", err))
 		return nil, fmt.Errorf("encrypt files: %w", err)
 	}
-	if _, err := repo.StageAndCommitFiles(commitMsg("uniTerm config sync"), files); err != nil {
+	if _, err := repo.StageAndCommitFiles(commitMsg("OpsBox config sync"), files); err != nil {
 		s.updateLastSyncResult("failed", fmt.Sprintf("commit: %v", err))
 		return nil, fmt.Errorf("commit: %w", err)
 	}
@@ -736,7 +736,7 @@ func (s *SyncService) ResolveConflict(useLocal bool) (*SyncResult, error) {
 		if err := encryptStoresScoped(s.stores, files, s.repoPath, encKey, nil); err != nil {
 			return nil, fmt.Errorf("encrypt files: %w", err)
 		}
-		if _, err := repo.StageAndCommitFiles(commitMsg("uniTerm config sync (resolve conflict)"), files); err != nil {
+		if _, err := repo.StageAndCommitFiles(commitMsg("OpsBox config sync (resolve conflict)"), files); err != nil {
 			return nil, fmt.Errorf("commit: %w", err)
 		}
 		if err := repo.Push(username, token); err != nil {
@@ -969,7 +969,7 @@ func (s *SyncService) ConfigureRepo(repoURL, username, token, masterPassword str
 		return nil, fmt.Errorf("encrypt files: %w", err)
 	}
 
-	if _, err := repo.StageAndCommitFiles(commitMsg("uniTerm config sync"), files); err != nil {
+	if _, err := repo.StageAndCommitFiles(commitMsg("OpsBox config sync"), files); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
 
@@ -1393,7 +1393,7 @@ func (s *SyncService) ChangePassword(oldPassword, newPassword string) error {
 		return fmt.Errorf("open repo: %w", err)
 	}
 
-	if _, err := repo.StageAndCommitFiles(commitMsg("uniTerm config sync (change password)"), files); err != nil {
+	if _, err := repo.StageAndCommitFiles(commitMsg("OpsBox config sync (change password)"), files); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
 

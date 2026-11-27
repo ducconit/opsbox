@@ -12,7 +12,7 @@ func TestResolveAndroidDataDirCreatesDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveAndroidDataDir: %v", err)
 	}
-	want := filepath.Join(base, "uniTerm")
+	want := filepath.Join(base, "OpsBox")
 	if dd.Path != want {
 		t.Errorf("Path = %q, want %q", dd.Path, want)
 	}

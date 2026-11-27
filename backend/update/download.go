@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,8 +21,54 @@ import (
 	"github.com/ys-ll/uniterm/backend/log"
 )
 
+var allowedDownloadHosts = map[string]bool{
+	"github.com":                         true,
+	"api.github.com":                     true,
+	"objects.githubusercontent.com":      true,
+	"release-assets.githubusercontent.com": true,
+	"codeload.github.com":                true,
+	"uploads.github.com":                 true,
+}
+
+func isValidSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// validateDownloadURL pins update asset and checksum fetches to HTTPS GitHub
+// hosts (or an explicitly configured UNITERM_UPDATE_API_BASE mirror/test host).
+func validateDownloadURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid download url: %w", err)
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return errors.New("download url missing host")
+	}
+	if u.User != nil {
+		return errors.New("download url must not contain userinfo")
+	}
+	if base := strings.TrimSpace(os.Getenv("UNITERM_UPDATE_API_BASE")); base != "" {
+		if baseURL, berr := url.Parse(base); berr == nil && baseURL.Host != "" {
+			if strings.EqualFold(u.Scheme, baseURL.Scheme) && strings.EqualFold(u.Host, baseURL.Host) {
+				return nil
+			}
+		}
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("disallowed download scheme %q", u.Scheme)
+	}
+	if !allowedDownloadHosts[strings.ToLower(u.Hostname())] {
+		return fmt.Errorf("disallowed download host %q", u.Hostname())
+	}
+	return nil
+}
+
 // downloadHTTPClient tolerates large assets: no overall timeout, but bounded
-// connect/TLS phases. Callers own their cancellation semantics.
+// connect/TLS phases and redirect host pinning. Callers own cancellation.
 var (
 	downloadClientOnce sync.Once
 	downloadClient     *http.Client
@@ -34,6 +81,12 @@ func downloadHTTPClient() *http.Client {
 		downloadClient = &http.Client{
 			Transport: transport,
 			Timeout:   0, // stream large assets without an overall deadline
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return errors.New("stopped after 10 redirects")
+				}
+				return validateDownloadURL(req.URL.String())
+			},
 		}
 	})
 	return downloadClient
@@ -46,7 +99,7 @@ func updateCacheDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir = filepath.Join(dir, "uniTerm", "updates")
+	dir = filepath.Join(dir, "OpsBox", "updates")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
@@ -59,7 +112,7 @@ func updateCacheDir() (string, error) {
 // packages are staged under the system temp dir with world-readable modes
 // instead. The directory stays writable only by the current user.
 func packageStageDir() (string, error) {
-	stage, err := os.MkdirTemp("", "uniterm-update-*")
+	stage, err := os.MkdirTemp("", "opsbox-update-*")
 	if err != nil {
 		return "", err
 	}
@@ -119,6 +172,13 @@ func (m *Manager) Download(candidates []UpdateAsset, onProgress func(Progress)) 
 }
 
 func (m *Manager) downloadOne(cand UpdateAsset, onProgress func(Progress)) (_ *PendingUpdate, err error) {
+	if !isValidSHA256(cand.SHA256) {
+		return nil, fmt.Errorf("missing or invalid sha256 checksum for %s", cand.Name)
+	}
+	if err := validateDownloadURL(cand.URL); err != nil {
+		return nil, err
+	}
+
 	kind := classifyAsset(cand.Name)
 	var stage string
 	if isSystemPackage(kind) {
@@ -141,22 +201,20 @@ func (m *Manager) downloadOne(cand UpdateAsset, onProgress func(Progress)) (_ *P
 		return nil, fmt.Errorf("download %s: %w", cand.Name, err)
 	}
 
-	if cand.SHA256 != "" {
-		if onProgress != nil {
-			onProgress(Progress{Phase: "verifying", Total: -1, Message: cand.Name})
-		}
-		got, err := sha256File(filePath)
-		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("hash %s: %w", cand.Name, err)
-		}
-		if !strings.EqualFold(got, cand.SHA256) {
-			log.Writef("[update] sha256 mismatch for %s: got %s want %s", cand.Name, got, cand.SHA256)
-			cleanup()
-			return nil, fmt.Errorf("sha256 mismatch for %s", cand.Name)
-		}
-		log.Writef("[update] sha256 verified for %s", cand.Name)
+	if onProgress != nil {
+		onProgress(Progress{Phase: "verifying", Total: -1, Message: cand.Name})
 	}
+	got, err := sha256File(filePath)
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("hash %s: %w", cand.Name, err)
+	}
+	if !strings.EqualFold(got, cand.SHA256) {
+		log.Writef("[update] sha256 mismatch for %s: got %s want %s", cand.Name, got, cand.SHA256)
+		cleanup()
+		return nil, fmt.Errorf("sha256 mismatch for %s", cand.Name)
+	}
+	log.Writef("[update] sha256 verified for %s", cand.Name)
 
 	pend := &PendingUpdate{
 		Asset:    cand,
@@ -181,6 +239,14 @@ func (m *Manager) downloadOne(cand UpdateAsset, onProgress func(Progress)) (_ *P
 		cleanup()
 		return nil, fmt.Errorf("extract %s: %w", cand.Name, err)
 	}
+	if pend.NewBinary != "" {
+		binSum, hashErr := sha256File(pend.NewBinary)
+		if hashErr != nil {
+			cleanup()
+			return nil, fmt.Errorf("hash extracted binary %s: %w", pend.NewBinary, hashErr)
+		}
+		pend.BinarySHA256 = binSum
+	}
 
 	m.setPending(pend)
 	return pend, nil
@@ -189,14 +255,17 @@ func (m *Manager) downloadOne(cand UpdateAsset, onProgress func(Progress)) (_ *P
 // downloadToFile streams url into dest, emitting progress when onProgress is
 // set. Non-200 responses are errors (the fallback loop then tries the mirror).
 // An overall 30-minute deadline bounds stalled connections.
-func downloadToFile(url, dest, label string, onProgress func(Progress)) error {
+func downloadToFile(rawURL, dest, label string, onProgress func(Progress)) error {
+	if err := validateDownloadURL(rawURL); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "uniTerm")
+	req.Header.Set("User-Agent", "OpsBox")
 
 	resp, err := downloadHTTPClient().Do(req)
 	if err != nil {
@@ -285,7 +354,7 @@ func extractTarGzBinary(stage, tarPath string) (string, error) {
 			continue
 		}
 		name := filepath.Base(hdr.Name)
-		if strings.EqualFold(name, "uniterm") || strings.EqualFold(name, "uniterm.exe") {
+		if strings.EqualFold(name, "opsbox") || strings.EqualFold(name, "opsbox.exe") {
 			binaryPath = filepath.Join(stage, name)
 			out, err := os.OpenFile(binaryPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
 			if err != nil {
@@ -325,9 +394,9 @@ func extractPortableZip(stage, zipPath string) (string, error) {
 		if strings.Contains(f.Name, "..") {
 			continue
 		}
-		// "uniterm.exe" is the Windows payload; a bare "uniterm" covers the
+		// "opsbox.exe" is the Windows payload; a bare "opsbox" covers the
 		// macOS zip and the executable inside a fallback .app-bundle zip.
-		if strings.EqualFold(base, "uniterm.exe") || strings.EqualFold(base, "uniterm") {
+		if strings.EqualFold(base, "opsbox.exe") || strings.EqualFold(base, "opsbox") {
 			binaryPath = dest
 		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
@@ -350,7 +419,7 @@ func extractPortableZip(stage, zipPath string) (string, error) {
 		}
 	}
 	if binaryPath == "" {
-		return "", fmt.Errorf("uniterm executable not found in %s", zipPath)
+		return "", fmt.Errorf("opsbox executable not found in %s", zipPath)
 	}
 	return binaryPath, nil
 }

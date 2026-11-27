@@ -203,6 +203,7 @@
         <!-- In-app update download is desktop-only; server deployments update
              by pulling a new image and the backend refuses the call. -->
         <MenuItem v-if="!isMobilePlatform(platform.value) && !webServerMode" @click="checkUpdate">{{ t('settings.checkUpdate') }}</MenuItem>
+        <MenuItem v-if="isDevMode && !isMobilePlatform(platform) && !webServerMode" @click="openDevTools">{{ t('menu.devTools') }}</MenuItem>
       </Menu>
 
       <ImportDialog v-model:visible="showImportDialog" />
@@ -255,9 +256,10 @@ import MenuItem from './MenuItem.vue'
 import MenuSubmenu from './MenuSubmenu.vue'
 import MenuDivider from './MenuDivider.vue'
 import { Application, Screens, System, Window } from '@wailsio/runtime'
-import { SaveWindowState } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { OpenDevTools, SaveWindowState } from '../../bindings/github.com/ys-ll/uniterm/app'
 
 const { t } = useI18n()
+const isDevMode = import.meta.env.DEV
 const tabStore = useTabStore()
 const panelStore = usePanelStore()
 const sessionStore = useSessionStore()
@@ -380,6 +382,11 @@ function openNewConnection() {
 
 function checkUpdate() {
   updateCheck.checkForUpdate(true)
+  closeSettingsMenu()
+}
+
+function openDevTools() {
+  OpenDevTools()
   closeSettingsMenu()
 }
 

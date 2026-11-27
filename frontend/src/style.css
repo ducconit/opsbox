@@ -1381,18 +1381,26 @@ body.drag-active .zone {
 }
 
 /* ============================================================
-   Native-style cursors
-   Native apps keep the arrow cursor for buttons, menu items and
-   other controls, and reserve the hand for links. The app sets no
-   cursor rules of its own (custom elements inherit the default
-   arrow); this list only neutralises the pointer EP sets on its
-   internal elements — which a plain inherited default cannot
-   beat, hence !important. Elements that keep a hand on purpose:
-   the el-table row / .object-name rules in their components and
-   .xterm-link below; grab/not-allowed/text cursors elsewhere are
-   equally untouched.
+   Pointer cursors on interactive controls
+   Clickable elements (native controls, ARIA roles, Element Plus
+   widgets, and custom interactive rows/tabs/cards) show `pointer`,
+   while disabled controls retain `not-allowed` and scrollbars,
+   drag handles, and selectable text keep their native cursors.
    ============================================================ */
+a[href],
 button:not(:disabled),
+select:not(:disabled),
+summary,
+label[for],
+input[type="button"]:not(:disabled),
+input[type="submit"]:not(:disabled),
+input[type="reset"]:not(:disabled),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[role="tab"]:not([aria-disabled="true"]),
+[role="menuitem"]:not([aria-disabled="true"]),
+[role="option"]:not([aria-disabled="true"]),
 .el-button:not(.is-disabled),
 .el-menu-item:not(.is-disabled),
 .el-sub-menu__title,
@@ -1434,12 +1442,75 @@ button:not(:disabled),
 .el-message-box__headerbtn,
 .el-color-picker__trigger,
 .el-backtop,
-.el-scrollbar__thumb {
-  cursor: default !important;
+.menu-item:not(.disabled),
+.tab-item,
+.tab-more-btn,
+.es-tab-item,
+.mongo-tab-item,
+.svc-tab,
+.doc-tab-close,
+.start-card,
+.start-quick-card,
+.start-filter-btn,
+.start-add-group-btn,
+.link,
+.connection-item,
+.group-header,
+.filter-trigger,
+.virtual-new-conn,
+.settings-category,
+.tools-category,
+.cat-item,
+.perf-nav-item,
+.perf-sub-toggle,
+.expand-toggle,
+.breadcrumb-part,
+.breadcrumb-drive,
+.breadcrumb-ellipsis,
+.crumb,
+.db-header,
+.db-arrow,
+.schema-header,
+.table-item,
+.cluster-root,
+.index-item,
+.object-name,
+.command-card,
+.skill-card,
+.qc-group-header,
+.qc-item,
+.note-item,
+.tn-item,
+.server-row,
+.ctx-item,
+.suggestion-item,
+.task-main,
+.task-name,
+.transfer-panel-head,
+.thinking-header,
+.thinking-row.clickable,
+.tool-box-header,
+.question-option,
+.rec-badge,
+.upload-zone,
+.advanced-toggle,
+.ft-caret,
+.tree-header,
+.ov-clickable,
+.clickable,
+.copyable-text,
+.hk-fp,
+.hk-value,
+.host-ip,
+.layer-cmd,
+.sftp-file-list .el-table__row {
+  cursor: pointer !important;
 }
 
 /* Disabled controls keep the not-allowed affordance */
 button:disabled,
+.menu-item.disabled,
+[aria-disabled="true"],
 .el-button.is-disabled,
 .el-button:disabled,
 .el-checkbox.is-disabled,

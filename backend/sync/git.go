@@ -122,8 +122,8 @@ func (g *GitRepo) StageAndCommitFiles(msg string, files []string) (bool, error) 
 
 	_, err = wt.Commit(msg, &git.CommitOptions{
 		Author: &object.Signature{
-			Name:  "uniTerm",
-			Email: "uniterm@local",
+			Name:  "OpsBox",
+			Email: "opsbox@local",
 			When:  time.Now(),
 		},
 	})

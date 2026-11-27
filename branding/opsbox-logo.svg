@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="OpsBox Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#090E1A" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="topFaceGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0.16" />
+    </linearGradient>
+    <linearGradient id="leftFaceGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#132033" />
+      <stop offset="100%" stop-color="#0B1322" />
+    </linearGradient>
+    <linearGradient id="rightFaceGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0E1929" />
+      <stop offset="100%" stop-color="#080E19" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer rounded tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#bgGrad)" stroke="#1E293B" stroke-width="6" />
+
+  <!-- Subtle inner border highlight -->
+  <rect x="34" y="34" width="444" height="444" rx="94" fill="none" stroke="#334155" stroke-opacity="0.35" stroke-width="2" />
+
+  <!-- Isometric Box / Cube -->
+  <!-- Top face -->
+  <polygon points="256,104 388,180 256,256 124,180" fill="url(#topFaceGrad)" stroke="url(#accentGrad)" stroke-width="14" stroke-linejoin="round" />
+
+  <!-- Left face (carries >_ terminal prompt) -->
+  <polygon points="124,180 256,256 256,408 124,332" fill="url(#leftFaceGrad)" stroke="url(#accentGrad)" stroke-width="14" stroke-linejoin="round" />
+
+  <!-- Right face -->
+  <polygon points="256,256 388,180 388,332 256,408" fill="url(#rightFaceGrad)" stroke="url(#accentGrad)" stroke-width="14" stroke-linejoin="round" />
+
+  <!-- Terminal Prompt (>_ ) aligned cleanly on front-left isometric plane -->
+  <!-- Chevron '>' -->
+  <path d="M158,244 L194,282 L158,300" fill="none" stroke="#F8FAFC" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Underscore '_' -->
+  <path d="M202,315 L230,331" fill="none" stroke="#22D3EE" stroke-width="14" stroke-linecap="round" />
+
+  <!-- Minimalist server/vault status bars on right isometric plane -->
+  <path d="M288,266 L356,227" fill="none" stroke="#10B981" stroke-opacity="0.7" stroke-width="10" stroke-linecap="round" />
+  <path d="M288,302 L342,271" fill="none" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="10" stroke-linecap="round" />
+  <path d="M288,338 L328,315" fill="none" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="10" stroke-linecap="round" />
+</svg>

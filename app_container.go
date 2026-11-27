@@ -12,6 +12,7 @@ import (
 
 	"github.com/ys-ll/uniterm/backend/container"
 	"github.com/ys-ll/uniterm/backend/k8s"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 )
 
@@ -21,6 +22,13 @@ type K8sContextInfo = k8s.ContextInfo
 // K8sListContexts 解析给定 kubeconfig 内容并返回 context 列表。
 // source 为文件路径或 YAML 内联字符串；根据 sourceIsPath 区分。
 func (a *App) K8sListContexts(source string, sourceIsPath bool) ([]K8sContextInfo, error) {
+	if sourceIsPath {
+		var err error
+		source, err = a.confineServerPath(source)
+		if err != nil {
+			return nil, err
+		}
+	}
 	raw, err := readKubeconfigSource(source, sourceIsPath)
 	if err != nil {
 		return nil, err
@@ -34,6 +42,13 @@ func (a *App) K8sListContexts(source string, sourceIsPath bool) ([]K8sContextInf
 // 无隧道时 proxyID 非空则把到 apiserver 的拨号路由经 SOCKS5/HTTP 代理。
 func (a *App) K8sConnect(source string, sourceIsPath bool, contextName string,
 	proxyID, tunnelSSHConnID, tunnelSSHUser, tunnelSSHPassword string) (string, error) {
+	if sourceIsPath {
+		var err error
+		source, err = a.confineServerPath(source)
+		if err != nil {
+			return "", err
+		}
+	}
 	raw, err := readKubeconfigSource(source, sourceIsPath)
 	if err != nil {
 		return "", err
@@ -235,6 +250,9 @@ func (a *App) ContainerConnect(connectionID, sshUser, sshPassword, tunnelUser, t
 	rt := container.Runtime(cfg.ContainerRuntime)
 
 	if cfg.ContainerTransport == "local" {
+		if err := a.requireServerGroup(serverpolicy.GroupWorkerDocker); err != nil {
+			return err
+		}
 		return a.containerManager.ConnectLocal(connectionID, rt, "")
 	}
 
@@ -265,6 +283,9 @@ func (a *App) ContainerConnect(connectionID, sshUser, sshPassword, tunnelUser, t
 		return err
 	}
 	sshCfg = &pmc
+	if err := a.confineConnectionConfig(sshCfg); err != nil {
+		return err
+	}
 
 	// 临时账密（凭据补全弹窗"直接连接"未保存时）：只填空缺，不覆盖
 	// 已存储或身份库解析的值，与 setupJumpHostTunnel 的内联凭据语义一致。
@@ -536,7 +557,11 @@ func (a *App) ContainerCancelImageOperation(operationID string) {
 }
 
 func (a *App) ContainerLoadImage(operationID, archivePath string) (string, error) {
-	return a.containerManager.LoadImageFile(operationID, archivePath)
+	confined, err := a.confineServerPath(archivePath)
+	if err != nil {
+		return "", err
+	}
+	return a.containerManager.LoadImageFile(operationID, confined)
 }
 
 func (a *App) ContainerCommitImage(operationID, containerID string, opts container.CommitOptions) (string, error) {

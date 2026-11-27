@@ -19,7 +19,7 @@ func (m *Manager) applyPlatform(pend *PendingUpdate, onProgress func(Progress)) 
 	if isSystemPackage(pend.Kind) {
 		return installSystemPackage(pend, onProgress)
 	}
-	return applyBinary(pend.NewBinary, onProgress)
+	return applyBinary(pend.NewBinary, pend.BinarySHA256, onProgress)
 }
 
 // packageInstallCommand returns the privileged command line that installs pkg
@@ -68,6 +68,9 @@ func manualInstallHint(kind, pkg string) string {
 }
 
 func installSystemPackage(pend *PendingUpdate, onProgress func(Progress)) error {
+	if err := verifyStagedFile(pend.FilePath, pend.Asset.SHA256); err != nil {
+		return err
+	}
 	if onProgress != nil {
 		onProgress(Progress{Phase: "applying", Total: -1})
 	}

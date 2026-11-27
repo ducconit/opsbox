@@ -181,7 +181,7 @@ const remoteServer = ref('')
 // Real prefilled value, not a placeholder: an empty path means the server
 // root on every snapshot backend, which WebDAV services like jianguoyun
 // reject on write (issue #1589).
-const remotePath = ref('uniTerm-sync')
+const remotePath = ref('opsbox-sync')
 const remoteUser = ref('')
 const remoteSecret = ref('')
 const s3Bucket = ref('')
@@ -225,7 +225,7 @@ function resetForm() {
   username.value = ''
   token.value = ''
   remoteServer.value = ''
-  remotePath.value = 'uniTerm-sync'
+  remotePath.value = 'opsbox-sync'
   remoteUser.value = ''
   remoteSecret.value = ''
   s3Bucket.value = ''

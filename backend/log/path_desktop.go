@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 )
 
-// logPath returns the desktop log location (~/.uniterm/uniterm.log).
+// logPath returns the desktop log location (~/.opsbox/opsbox.log).
 func logPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "uniterm.log"
+		return "opsbox.log"
 	}
-	return filepath.Join(home, ".uniterm", "uniterm.log")
+	return filepath.Join(home, ".opsbox", "opsbox.log")
 }

@@ -349,7 +349,7 @@ const (
 	WM_SIZE          = 0x0005
 )
 
-// findMainWindow locates the top-level "uniTerm" window of this process.
+// findMainWindow locates the top-level "OpsBox" window of this process.
 // The EnumWindows callback is registered once and reused: syscall callback
 // slots live in a fixed-size runtime table (cb_max = 2000, entries never
 // freed), so registering one per call eventually aborts the whole process
@@ -375,7 +375,7 @@ func (a *App) findMainWindow() uintptr {
 			// Verify it has our window title so we don't pick up invisible helper windows.
 			buf := make([]uint16, 256)
 			procGetWindowTextW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&buf[0])), 255)
-			if windows.UTF16ToString(buf) == "uniTerm" {
+			if windows.UTF16ToString(buf) == "OpsBox" {
 				a.enumResult = uintptr(hwnd)
 				return 0 // stop
 			}

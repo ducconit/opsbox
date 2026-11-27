@@ -15,6 +15,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/mcp"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
 )
@@ -79,9 +80,8 @@ func (a *App) ensureMCPServer() *mcp.Server {
 func (a *App) StartMCP() error {
 	// Server mode: the MCP endpoint binds a worker's loopback port, which is
 	// unreachable from outside the container (and collides across tenants).
-	// The feature is disabled entirely; the settings entry is hidden too.
-	if serverMode {
-		return nil
+	if err := a.requireServerGroup(serverpolicy.GroupMCPServer); err != nil {
+		return err
 	}
 	if a.localStateStore == nil {
 		return fmt.Errorf("local state store not initialized")
@@ -121,6 +121,9 @@ func (a *App) GetMCPStatus() MCPStatus {
 // GenerateMCPToken creates a new named token, persists its hash, returns the
 // plaintext exactly once.
 func (a *App) GenerateMCPToken(name string) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupMCPServer); err != nil {
+		return "", err
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", fmt.Errorf("token name is required")
@@ -134,6 +137,9 @@ func (a *App) GenerateMCPToken(name string) (string, error) {
 
 // RevokeMCPToken removes one token by name.
 func (a *App) RevokeMCPToken(name string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupMCPServer); err != nil {
+		return err
+	}
 	data, err := a.mcpReadTokens()
 	if err != nil {
 		return err
@@ -859,17 +865,17 @@ type mcpNotifyStrings struct {
 }
 
 var mcpNotifyLabels = map[string]mcpNotifyStrings{
-	"en":    {"uniTerm · MCP approval request", "%s requests to run a command — confirm in uniTerm", "%s requests a new connection — confirm in uniTerm"},
-	"zh-CN": {"uniTerm · MCP 审批请求", "%s 请求执行命令,请在 uniTerm 中确认", "%s 请求建立新连接,请在 uniTerm 中确认"},
-	"zh-TW": {"uniTerm · MCP 審批請求", "%s 請求執行命令,請在 uniTerm 中確認", "%s 請求建立新連線,請在 uniTerm 中確認"},
-	"ja":    {"uniTerm · MCP承認リクエスト", "%s がコマンド実行を要求しています。uniTerm で確認してください", "%s が新しい接続を要求しています。uniTerm で確認してください"},
-	"ko":    {"uniTerm · MCP 승인 요청", "%s이(가) 명령 실행을 요청했습니다. uniTerm에서 확인해 주세요", "%s이(가) 새 연결을 요청했습니다. uniTerm에서 확인해 주세요"},
-	"de":    {"uniTerm · MCP-Freigabe-Anfrage", "%s möchte einen Befehl ausführen — in uniTerm bestätigen", "%s möchte eine neue Verbindung öffnen — in uniTerm bestätigen"},
-	"es":    {"uniTerm · Solicitud de aprobación MCP", "%s solicita ejecutar un comando; confírmalo en uniTerm", "%s solicita una nueva conexión; confírmalo en uniTerm"},
-	"fr":    {"uniTerm · Demande d'approbation MCP", "%s demande à exécuter une commande — à confirmer dans uniTerm", "%s demande une nouvelle connexion — à confirmer dans uniTerm"},
-	"ru":    {"uniTerm · запрос на одобрение MCP", "%s запрашивает выполнение команды — подтвердите в uniTerm", "%s запрашивает новое подключение — подтвердите в uniTerm"},
-	"pt":    {"uniTerm · Solicitação de aprovação MCP", "%s solicita executar um comando — confirme no uniTerm", "%s solicita uma nova conexão — confirme no uniTerm"},
-	"vi":    {"uniTerm · Yêu cầu phê duyệt MCP", "%s yêu cầu chạy lệnh — xác nhận trong uniTerm", "%s yêu cầu kết nối mới — xác nhận trong uniTerm"},
+	"en":    {"OpsBox · MCP approval request", "%s requests to run a command — confirm in OpsBox", "%s requests a new connection — confirm in OpsBox"},
+	"zh-CN": {"OpsBox · MCP 审批请求", "%s 请求执行命令,请在 OpsBox 中确认", "%s 请求建立新连接,请在 OpsBox 中确认"},
+	"zh-TW": {"OpsBox · MCP 審批請求", "%s 請求執行命令,請在 OpsBox 中確認", "%s 請求建立新連線,請在 OpsBox 中確認"},
+	"ja":    {"OpsBox · MCP承認リクエスト", "%s がコマンド実行を要求しています。OpsBox で確認してください", "%s が新しい接続を要求しています。OpsBox で確認してください"},
+	"ko":    {"OpsBox · MCP 승인 요청", "%s이(가) 명령 실행을 요청했습니다. OpsBox에서 확인해 주세요", "%s이(가) 새 연결을 요청했습니다. OpsBox에서 확인해 주세요"},
+	"de":    {"OpsBox · MCP-Freigabe-Anfrage", "%s möchte einen Befehl ausführen — in OpsBox bestätigen", "%s möchte eine neue Verbindung öffnen — in OpsBox bestätigen"},
+	"es":    {"OpsBox · Solicitud de aprobación MCP", "%s solicita ejecutar un comando; confírmalo en OpsBox", "%s solicita una nueva conexión; confírmalo en OpsBox"},
+	"fr":    {"OpsBox · Demande d'approbation MCP", "%s demande à exécuter une commande — à confirmer dans OpsBox", "%s demande une nouvelle connexion — à confirmer dans OpsBox"},
+	"ru":    {"OpsBox · запрос на одобрение MCP", "%s запрашивает выполнение команды — подтвердите в OpsBox", "%s запрашивает новое подключение — подтвердите в OpsBox"},
+	"pt":    {"OpsBox · Solicitação de aprovação MCP", "%s solicita executar um comando — confirme no OpsBox", "%s solicita uma nova conexão — confirme no OpsBox"},
+	"vi":    {"OpsBox · Yêu cầu phê duyệt MCP", "%s yêu cầu chạy lệnh — xác nhận trong OpsBox", "%s yêu cầu kết nối mới — xác nhận trong OpsBox"},
 }
 
 // mcpNotifyStringsFor returns the string set for lang, English fallback.

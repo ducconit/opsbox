@@ -167,7 +167,7 @@ func cachePath(source string) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "uniTerm", "update_cache_"+source+".json")
+	return filepath.Join(dir, "OpsBox", "update_cache_"+source+".json")
 }
 
 func loadCache(source string) *cacheEntry {
@@ -208,18 +208,14 @@ func sourceAPIURL(source string) string {
 	if base := os.Getenv("UNITERM_UPDATE_API_BASE"); base != "" {
 		return strings.TrimRight(base, "/") + "/releases/latest"
 	}
-	if source == "gitee" {
-		return "https://gitee.com/api/v5/repos/ys-l/uniterm/releases/latest"
-	}
-	return "https://api.github.com/repos/ys-ll/uniterm/releases/latest"
+	// Point all release checks to the OpsBox fork so legacy "gitee" settings
+	// never pull upstream uniTerm binaries.
+	return "https://api.github.com/repos/ducconit/opsbox/releases/latest"
 }
 
 // sourceReleaseURL returns the human-facing release page for a source.
 func sourceReleaseURL(source string) string {
-	if source == "gitee" {
-		return "https://gitee.com/ys-l/uniterm/releases/latest"
-	}
-	return "https://github.com/ys-ll/uniterm/releases/latest"
+	return "https://github.com/ducconit/opsbox/releases/latest"
 }
 
 // fetchRelease fetches the latest release from a source, honouring the
@@ -238,7 +234,7 @@ func fetchRelease(source string) (*release, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("User-Agent", "uniTerm")
+	req.Header.Set("User-Agent", "OpsBox")
 	if prev := loadCache(source); prev != nil && prev.ETag != "" {
 		req.Header.Set("If-None-Match", prev.ETag)
 	}
@@ -299,11 +295,15 @@ func fetchChecksums(rel *release) map[string]string {
 		if a.Name != "checksums.txt" {
 			continue
 		}
+		if err := validateDownloadURL(a.BrowserDownloadURL); err != nil {
+			log.Writef("[update] rejected checksums url: %v", err)
+			continue
+		}
 		req, err := http.NewRequestWithContext(ctx, "GET", a.BrowserDownloadURL, nil)
 		if err != nil {
 			continue
 		}
-		req.Header.Set("User-Agent", "uniTerm")
+		req.Header.Set("User-Agent", "OpsBox")
 		resp, err := downloadHTTPClient().Do(req)
 		if err != nil || resp.StatusCode != http.StatusOK {
 			if resp != nil {
@@ -345,14 +345,14 @@ func classifyAsset(name string) string {
 }
 
 // assetMatchesPlatform reports whether the asset targets the given OS/arch.
-// Asset names are anchored to the uniterm-<os>-<arch>- prefix.
+// Asset names are anchored to the opsbox-<os>-<arch>- prefix.
 func assetMatchesPlatform(osName, arch, name string) bool {
 	switch osName {
 	case "windows", "linux", "darwin":
 	default:
 		return false
 	}
-	return strings.HasPrefix(name, "uniterm-"+osName+"-"+arch+"-")
+	return strings.HasPrefix(name, "opsbox-"+osName+"-"+arch+"-")
 }
 
 // kindPreference returns the asset kinds usable for a channel, best first.
@@ -411,12 +411,16 @@ func Check(currentVersion, source string) (*UpdateInfo, error) {
 
 	primary, err := fetchRelease(source)
 	if err != nil {
-		// The preferred source is unreachable — fail the whole check over to
-		// the mirror instead of erroring out.
-		if rel2, err2 := fetchRelease(otherSource(source)); err2 == nil {
-			log.Writef("[update] %s failed (%v); using %s", source, err, otherSource(source))
-			source = otherSource(source)
-			primary = rel2
+		// The preferred source is unreachable — fail over only if the fallback
+		// points at a distinct API endpoint.
+		if other := otherSource(source); sourceAPIURL(other) != sourceAPIURL(source) {
+			if rel2, err2 := fetchRelease(other); err2 == nil {
+				log.Writef("[update] %s failed (%v); using %s", source, err, other)
+				source = other
+				primary = rel2
+			} else {
+				return nil, err
+			}
 		} else {
 			return nil, err
 		}
@@ -434,28 +438,27 @@ func Check(currentVersion, source string) (*UpdateInfo, error) {
 		return &result, nil
 	}
 
-	// Collect assets from both sources: primary first, then the mirror. The
-	// mirror fetch is capped at 3s so a blocked source (e.g. GitHub behind
-	// the GFW when Gitee is primary) never stalls the check response; the
-	// goroutine still finishes in the background and warms the disk cache.
+	// Collect assets from both sources only when the mirror endpoint differs.
 	other := otherSource(source)
 	rels := map[string]*release{source: primary}
-	mirrorCh := make(chan *release, 1)
-	go func() {
-		rel2, err := fetchRelease(other)
-		if err == nil {
-			mirrorCh <- rel2
-		} else {
-			mirrorCh <- nil
+	if sourceAPIURL(other) != sourceAPIURL(source) {
+		mirrorCh := make(chan *release, 1)
+		go func() {
+			rel2, err := fetchRelease(other)
+			if err == nil {
+				mirrorCh <- rel2
+			} else {
+				mirrorCh <- nil
+			}
+		}()
+		select {
+		case rel2 := <-mirrorCh:
+			if rel2 != nil {
+				rels[other] = rel2
+			}
+		case <-time.After(3 * time.Second):
+			log.Writef("[update] %s release fetch still in flight; continuing without it", other)
 		}
-	}()
-	select {
-	case rel2 := <-mirrorCh:
-		if rel2 != nil {
-			rels[other] = rel2
-		}
-	case <-time.After(3 * time.Second):
-		log.Writef("[update] %s release fetch still in flight; continuing without it", other)
 	}
 
 	// Checksums: prefer the primary source's checksums.txt, fall back to the

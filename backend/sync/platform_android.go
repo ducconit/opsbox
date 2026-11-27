@@ -32,7 +32,7 @@ func syncMetaDir() (string, error) {
 	if base == "" {
 		return "", errors.New("android: storage path unavailable (bridge not attached)")
 	}
-	dir := filepath.Join(base, "uniTerm-sync-meta")
+	dir := filepath.Join(base, "OpsBox-sync-meta")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}

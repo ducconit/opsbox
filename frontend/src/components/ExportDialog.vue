@@ -54,7 +54,7 @@ async function onExport() {
       // Web-server mode: no native save dialog exists — render the .utm in
       // memory and hand it to the browser's download manager instead.
       const b64 = await ExportConnectionsData(password.value)
-      saveBase64FileInBrowser('uniterm-connections.utm', 'application/octet-stream', b64)
+      saveBase64FileInBrowser('opsbox-connections.utm', 'application/octet-stream', b64)
       msg.success(t('importExport.exported'))
       emit('done')
       emit('update:visible', false)
@@ -62,14 +62,14 @@ async function onExport() {
     }
     let dest: string
     if (viaAndroid) {
-      dest = await stageAndroidSave('uniterm-connections.utm')
+      dest = await stageAndroidSave('opsbox-connections.utm')
     } else {
-      dest = await SaveFileDialogFiltered(t('importExport.exportTitle'), 'uniterm-connections.utm', 'uniTerm (*.utm)', '*.utm')
+      dest = await SaveFileDialogFiltered(t('importExport.exportTitle'), 'opsbox-connections.utm', 'OpsBox (*.utm)', '*.utm')
       if (!dest) return
     }
     await ExportConnections(dest, password.value)
     if (viaAndroid) {
-      const outcome = await finishAndroidSave(dest, 'uniterm-connections.utm', 'application/octet-stream')
+      const outcome = await finishAndroidSave(dest, 'opsbox-connections.utm', 'application/octet-stream')
       if (outcome !== 'saved') return
     }
     msg.success(t('importExport.exported'))

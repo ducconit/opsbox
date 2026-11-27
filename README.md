@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="build/appicon.png" alt="uniTerm" width="128" height="128" />
-  <h1>uniTerm</h1>
-  <p>All-in-one terminal covering 30+ protocols — SSH, RDP, SFTP, databases, Kubernetes and more<br>With a built-in AI Agent that runs multi-turn shell commands autonomously</p>
-  <p><a href="https://uniterm.net">🌐 Homepage</a> &nbsp;|&nbsp; <a href="https://uniterm.net/guide/en/introduction">📖 User Guide</a> &nbsp;|&nbsp; <a href="https://github.com/ys-ll/uniterm">💻 GitHub</a> &nbsp;|&nbsp; <a href="https://gitee.com/ys-l/uniterm">💻 Gitee</a></p>
+  <img src="branding/opsbox-og.png" alt="OpsBox — Local-First DevOps Workspace" width="760" />
+  <h1>OpsBox</h1>
+  <p>Local-first cross-platform DevOps workspace — SSH, SFTP, remote access, encrypted BYO sync, built-in AI Agent, and MCP server.<br>Maintained by <a href="https://github.com/ducconit">DNT (@ducconit)</a> &nbsp;·&nbsp; Forked from <a href="https://github.com/ys-ll/uniterm">ys-ll/uniterm</a> (Apache-2.0).</p>
+  <p><a href="https://github.com/ducconit">👤 DNT (@ducconit)</a> &nbsp;|&nbsp; <a href="https://github.com/ducconit/opsbox">💻 GitHub</a> &nbsp;|&nbsp; <a href="https://github.com/ducconit/opsbox/releases">📦 Releases</a> &nbsp;|&nbsp; <a href="https://github.com/ys-ll/uniterm">🙏 Upstream (ys-ll/uniterm)</a></p>
 </div>
 
 <div align="center">
@@ -11,20 +11,10 @@
 
 <br>
 
-<a href="https://github.com/ys-ll/uniterm/releases/latest"><img src="https://img.shields.io/github/v/release/ys-ll/uniterm" alt="GitHub release" /></a>
-<a href="https://github.com/ys-ll/uniterm"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20Docker-blue" alt="Platform" /></a>
+<a href="https://github.com/ducconit/opsbox/releases/latest"><img src="https://img.shields.io/github/v/release/ducconit/opsbox" alt="GitHub release" /></a>
+<a href="https://github.com/ducconit/opsbox"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20Docker-blue" alt="Platform" /></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License" /></a>
-<a href="https://github.com/ys-ll/uniterm/releases"><img src="https://img.shields.io/github/downloads/ys-ll/uniterm/total" alt="GitHub downloads" /></a>
-<a href="https://github.com/ys-ll/uniterm"><img src="https://img.shields.io/github/stars/ys-ll/uniterm?style=social" alt="GitHub stars" /></a>
-<a href="https://gitee.com/ys-l/uniterm"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgitee.com%2Fapi%2Fv5%2Frepos%2Fys-l%2Funiterm&query=%24.stargazers_count&label=Stars&style=social&logo=gitee" alt="Gitee stars" /></a>
-<br>
-<a href="https://trendshift.io/repositories/109042?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-109042" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/109042" alt="ys-ll%2Funiterm | Trendshift" width="250" height="55"/></a>
-<a href="https://alternativeto.net/software/uniterm/about/?utm_source=badge&amp;utm_medium=referral" target="_blank">
-  <img src="https://alternativeto.net/static/badges/badge-compact-color.svg"
-       alt="uniTerm | AlternativeTo"
-       width="171" height="55"
-       style="width: 171px; height: 55px;" />
-</a>
+<a href="https://github.com/ducconit/opsbox"><img src="https://img.shields.io/github/stars/ducconit/opsbox?style=social" alt="GitHub stars" /></a>
 
 </div>
 
@@ -367,4 +357,4 @@ Thanks to the following people for contributing code and improvements, and to ev
 
 ## License
 
-Apache 2.0
+Apache 2.0 — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Based on [ys-ll/uniterm](https://github.com/ys-ll/uniterm).

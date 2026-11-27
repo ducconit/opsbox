@@ -22,6 +22,7 @@ import (
 	"github.com/ys-ll/uniterm/backend/netscan"
 	"github.com/ys-ll/uniterm/backend/packetcap"
 	"github.com/ys-ll/uniterm/backend/platform"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
 	"github.com/ys-ll/uniterm/backend/sync"
@@ -536,9 +537,11 @@ func (a *App) initStores(dataDir string, upgrade bool) {
 
 	// External-agent MCP server: auto-start when enabled in settings.
 	a.mcpApprovals = make(map[string]chan mcpApprovalVerdict)
-	if err := a.StartMCP(); err != nil {
-		log.Writef("mcp: start failed: %v", err)
-		a.emit("app:startup-error", "MCP server: "+err.Error())
+	if a.requireServerGroup(serverpolicy.GroupMCPServer) == nil {
+		if err := a.StartMCP(); err != nil {
+			log.Writef("mcp: start failed: %v", err)
+			a.emit("app:startup-error", "MCP server: "+err.Error())
+		}
 	}
 
 	// MCP client: connect persisted external servers so their tools are
@@ -1126,6 +1129,11 @@ func (a *App) ExportConnections(destPath, password string) error {
 	if a.connectionStore == nil {
 		return fmt.Errorf("connection store not initialized")
 	}
+	confined, err := a.confineServerPath(destPath)
+	if err != nil {
+		return err
+	}
+	destPath = confined
 	data, err := a.connectionStore.Load()
 	if err != nil {
 		return err
@@ -1176,7 +1184,11 @@ func (a *App) ExportConnectionsData(password string) (string, error) {
 // ParseImportFile parses a third-party or own-format file into an ImportResult
 // with regenerated ids. It does not write to the store.
 func (a *App) ParseImportFile(format, srcPath, password string) (*importer.ImportResult, error) {
-	return importer.Parse(format, srcPath, importer.ParseOptions{Password: password})
+	confined, err := a.confineServerPath(srcPath)
+	if err != nil {
+		return nil, err
+	}
+	return importer.Parse(format, confined, importer.ParseOptions{Password: password})
 }
 
 // ApplyImport merges parsed connections into the existing store and saves,
@@ -1259,7 +1271,10 @@ func (a *App) connResolver() (session.ConnResolver, error) {
 			if err != nil {
 				return session.ConnectionConfig{}, false
 			}
-			return m, true
+			c = m
+		}
+		if err := a.confineConnectionConfig(&c); err != nil {
+			return session.ConnectionConfig{}, false
 		}
 		return c, true
 	}, nil
@@ -1586,7 +1601,7 @@ func (a *App) SaveLocalState(state store.LocalState) error {
 		return fmt.Errorf("local state store not initialized")
 	}
 	err := a.localStateStore.Save(state)
-	if err == nil {
+	if err == nil && a.requireServerGroup(serverpolicy.GroupMCPServer) == nil {
 		// MCP endpoint follows the enabled switch / port without a restart.
 		if mcpErr := a.StartMCP(); mcpErr != nil {
 			log.Writef("mcp: restart after local state save failed: %v", mcpErr)
@@ -1633,6 +1648,11 @@ var allowedBgExt = map[string]string{
 // directory as a single fixed file (overwriting any previous one) and
 // returns the stored file name. It does NOT touch local_state.json.
 func (a *App) SetBackgroundImage(srcPath string) (string, error) {
+	confined, err := a.confineServerPath(srcPath)
+	if err != nil {
+		return "", err
+	}
+	srcPath = confined
 	ext := strings.ToLower(filepath.Ext(srcPath))
 	if _, ok := allowedBgExt[ext]; !ok {
 		return "", fmt.Errorf("unsupported image type: %s", ext)
@@ -1668,6 +1688,9 @@ func (a *App) GetBackgroundImage(name string) (string, error) {
 	if name == "" {
 		return "", nil
 	}
+	if strings.ContainsAny(name, `/\`) || name == "." || name == ".." || filepath.Base(name) != name {
+		return "", fmt.Errorf("invalid background image name")
+	}
 	ext := strings.ToLower(filepath.Ext(name))
 	mime, ok := allowedBgExt[ext]
 	if !ok {
@@ -1677,11 +1700,24 @@ func (a *App) GetBackgroundImage(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, name))
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
 		}
+		return "", err
+	}
+	defer root.Close()
+	f, err := root.Open(name)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
 		return "", err
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
@@ -1851,8 +1887,42 @@ func (a *App) SyncGetConfig() (sync.SyncConfig, error) {
 	return a.syncService.GetConfig()
 }
 
+func validateSyncRepoURL(repoURL string) error {
+	if !serverMode || serverpolicy.Current().Allows(serverpolicy.GroupLocalFilesystem) {
+		return nil
+	}
+	trimmed := strings.TrimSpace(repoURL)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "file:") {
+		return fmt.Errorf("server mode: file:// sync URLs are disabled by server policy")
+	}
+	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, ".") {
+		return fmt.Errorf("server mode: local path sync repositories are disabled by server policy")
+	}
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https", "ssh":
+			return nil
+		default:
+			return fmt.Errorf("server mode: unsupported sync URL scheme %q", u.Scheme)
+		}
+	}
+	// Accept SCP-style git remote syntax (e.g. git@github.com:org/repo.git)
+	// while rejecting Windows drive paths or arbitrary local filenames.
+	if strings.Contains(trimmed, "@") && strings.Contains(trimmed, ":") && !strings.Contains(trimmed, `\`) {
+		return nil
+	}
+	return fmt.Errorf("server mode: local or unsupported sync URL %q is disabled by server policy", repoURL)
+}
+
 // SyncSaveConfig saves the sync configuration.
 func (a *App) SyncSaveConfig(config sync.SyncConfig, token string) error {
+	if err := validateSyncRepoURL(config.RepoURL); err != nil {
+		return err
+	}
 	if a.syncService == nil {
 		return fmt.Errorf("sync service not initialized")
 	}
@@ -1918,6 +1988,9 @@ func (a *App) SyncTestConnection() error {
 
 // SyncConfigureRepo sets up a new or existing sync repository.
 func (a *App) SyncConfigureRepo(repoURL, username, token, masterPassword string) (*sync.SyncResult, error) {
+	if err := validateSyncRepoURL(repoURL); err != nil {
+		return nil, err
+	}
 	if a.syncService == nil {
 		return nil, fmt.Errorf("sync service not initialized")
 	}
@@ -2262,6 +2335,9 @@ func hasHiddenSegment(dir string) bool {
 // OpenFileDialog opens a single-file picker. startDir is optional and accepts
 // "~"-prefixed paths; it defaults to the home directory.
 func (a *App) OpenFileDialog(startDir ...string) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return "", err
+	}
 	return a.openFileDialog("Select File", firstArg(startDir)).PromptForSingleSelection()
 }
 
@@ -2283,6 +2359,9 @@ func firstArg(args []string) string {
 // The picker starts in ~/.ssh with hidden files shown, since that is where keys
 // live and a dot directory is otherwise unreachable in the panel.
 func (a *App) OpenPrivateKeyFile() (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return "", err
+	}
 	path, err := a.openFileDialog("Select Private Key", "~/.ssh").
 		PromptForSingleSelection()
 	if err != nil {
@@ -2341,6 +2420,9 @@ func looksLikePrivateKeyPEM(data []byte) bool {
 // Starts in ~/.kube with hidden files shown, for the same reason as the key
 // picker.
 func (a *App) OpenKubeconfigFile() (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return "", err
+	}
 	path, err := a.openFileDialog("Select Kubeconfig", "~/.kube").
 		PromptForSingleSelection()
 	if err != nil {
@@ -2363,6 +2445,9 @@ func (a *App) OpenKubeconfigFile() (string, error) {
 // OpenFileDialogFiltered is like OpenFileDialog but restricts the picker to
 // a single extension filter (e.g. for importing a specific file format).
 func (a *App) OpenFileDialogFiltered(title, filterDisplayName, filterPattern string, startDir ...string) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return "", err
+	}
 	return a.app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
 		Title:     title,
 		Directory: resolveDialogDir(firstArg(startDir)),
@@ -2376,11 +2461,17 @@ func (a *App) OpenFileDialogFiltered(title, filterDisplayName, filterPattern str
 // start directories (e.g. [last-used dir, local pane cwd]); the first existing
 // one wins, home is the final fallback.
 func (a *App) OpenMultipleFilesDialog(startDir ...string) ([]string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return nil, err
+	}
 	return a.openFileDialog("Select Files", startDir...).
 		PromptForMultipleSelection()
 }
 
 func (a *App) OpenDirectoryDialog(startDir ...string) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return "", err
+	}
 	return a.openFileDialog("Select Directory", startDir...).
 		CanChooseDirectories(true).
 		CanChooseFiles(false).
@@ -2388,6 +2479,9 @@ func (a *App) OpenDirectoryDialog(startDir ...string) (string, error) {
 }
 
 func (a *App) SaveFileDialog(defaultName string, startDir ...string) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return "", err
+	}
 	return a.app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
 		Title:     "Save File",
 		Filename:  defaultName,
@@ -2398,6 +2492,9 @@ func (a *App) SaveFileDialog(defaultName string, startDir ...string) (string, er
 // SaveFileDialogFiltered is like SaveFileDialog but restricts the picker to
 // a single extension filter (e.g. for exporting a specific file format).
 func (a *App) SaveFileDialogFiltered(title, defaultName, filterDisplayName, filterPattern string, startDir ...string) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupNativeDialogs); err != nil {
+		return "", err
+	}
 	return a.app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
 		Title:     title,
 		Filename:  defaultName,
@@ -2485,7 +2582,7 @@ type AppInfo struct {
 
 func (a *App) GetAppInfo() AppInfo {
 	return AppInfo{
-		Name:    "Carrear's Terminal",
+		Name:    "OpsBox",
 		Version: Version,
 	}
 }
@@ -2513,6 +2610,9 @@ func relaunchIfPending() {
 // so settings that are fixed at startup (e.g. the window title bar) can take
 // effect.
 func (a *App) RelaunchApp() {
+	if err := a.denyServerAdmin("relaunch application"); err != nil {
+		return
+	}
 	relaunchPending.Store(true)
 	a.app.Quit()
 }
@@ -2521,14 +2621,26 @@ func (a *App) RelaunchApp() {
 // wants neither to unlock nor to clear credentials is never forced into
 // either choice.
 func (a *App) QuitApp() {
+	if err := a.denyServerAdmin("quit application"); err != nil {
+		return
+	}
 	a.app.Quit()
+}
+
+// OpenDevTools opens the WebView inspector on demand in desktop dev builds.
+// No-op in production and headless server builds.
+func (a *App) OpenDevTools() {
+	if !devBuild || serverMode || a.window == nil {
+		return
+	}
+	a.window.OpenDevTools()
 }
 
 func (a *App) CheckForUpdate(source string) (*update.UpdateInfo, error) {
 	// In the headless server build updates come from the container image, not
 	// from a self-updating binary.
-	if serverMode {
-		return nil, errors.New("updates are managed by the container image in server mode")
+	if err := a.requireServerGroup(serverpolicy.GroupUpdate); err != nil {
+		return nil, err
 	}
 	return update.Check(Version, source)
 }
@@ -2548,8 +2660,8 @@ func (a *App) DownloadUpdate(assets []update.UpdateAsset) error {
 	if devBuild {
 		return fmt.Errorf("updates are disabled in development builds")
 	}
-	if serverMode {
-		return fmt.Errorf("updates are managed by the container image in server mode")
+	if err := a.requireServerGroup(serverpolicy.GroupUpdate); err != nil {
+		return err
 	}
 	if len(assets) == 0 {
 		return fmt.Errorf("no update assets available")
@@ -2563,8 +2675,8 @@ func (a *App) DownloadUpdate(assets []update.UpdateAsset) error {
 // NSIS installer after this process exits (the installer relaunches the app),
 // so it just quits instead of relaunching.
 func (a *App) ApplyUpdate() error {
-	if serverMode {
-		return fmt.Errorf("updates are managed by the container image in server mode")
+	if err := a.requireServerGroup(serverpolicy.GroupUpdate); err != nil {
+		return err
 	}
 	if err := updateManager.Apply(a.emitUpdateProgress); err != nil {
 		return err
@@ -2590,6 +2702,9 @@ func (a *App) FrontendLog(tag string, message string) {
 // `open -R`; Linux uses `xdg-open <dir>` (no selection semantic in
 // xdg-open, so the parent directory is opened).
 func (a *App) OpenPathInExplorer(path string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupExternalEditor); err != nil {
+		return err
+	}
 	if path == "" {
 		return fmt.Errorf("empty path")
 	}
@@ -2640,6 +2755,9 @@ type CredentialStatus struct {
 
 // GetDataDirInfo returns the current data directory info for the settings tab.
 func (a *App) GetDataDirInfo() (DataDirInfo, error) {
+	if err := a.denyServerAdmin("inspect data directory"); err != nil {
+		return DataDirInfo{}, err
+	}
 	if a.dataDir == "" {
 		return DataDirInfo{DataDir: "", Type: "default", FirstRun: true}, nil
 	}
@@ -2650,6 +2768,9 @@ func (a *App) GetDataDirInfo() (DataDirInfo, error) {
 // flag). Returns an error if the target is not writable or, for a non-migrate
 // change into an existing dir, the new dir's credentials cannot be unlocked.
 func (a *App) SetDataDir(kind, customDir string, migrate bool) error {
+	if err := a.denyServerAdmin("change data directory"); err != nil {
+		return err
+	}
 	target, err := dataDirFor(kind, customDir)
 	if err != nil {
 		return err
@@ -2841,6 +2962,13 @@ func (a *App) ChangeMasterPassword(oldPassword, newPassword string) error {
 }
 
 func (a *App) ResetCredentials() error {
+	if err := a.denyServerAdmin("reset credentials"); err != nil {
+		return err
+	}
+	return a.resetCredentialsInternal()
+}
+
+func (a *App) resetCredentialsInternal() error {
 	cs := a.credentialStore
 	if cs == nil {
 		return errors.New("credential store not initialized")
@@ -3198,12 +3326,18 @@ func (a *App) ListCaptureInterfaces() []packetcap.Interface {
 // back; an admin-rights prompt may appear unless the system suppresses UAC
 // prompts. Returns the capture id.
 func (a *App) StartCapture(cfg packetcap.CaptureConfig) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupPacketCapture); err != nil {
+		return "", err
+	}
 	return a.packetcapManager.Start(cfg)
 }
 
 // StopCapture stops the capture with the given id. A no-op for unknown or
 // already-finished ids.
 func (a *App) StopCapture(captureId string) {
+	if err := a.requireServerGroup(serverpolicy.GroupPacketCapture); err != nil {
+		return
+	}
 	log.Writef("pktcap StopCapture called id=%q", captureId)
 	a.packetcapManager.Stop(captureId)
 }
@@ -3213,6 +3347,9 @@ func (a *App) StopCapture(captureId string) {
 // resolved by the frontend's credential dialog for a connection with nothing
 // saved; they only fill empty fields (same semantics as tunnels).
 func (a *App) ListRemoteInterfaces(connID, user, password string) ([]packetcap.Interface, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupPacketCapture); err != nil {
+		return nil, err
+	}
 	r, err := a.resolveRemoteSSH(connID, user, password)
 	if err != nil {
 		return nil, err
@@ -3227,6 +3364,9 @@ func (a *App) ListRemoteInterfaces(connID, user, password string) ([]packetcap.I
 // connection with nothing saved (fill empty fields only). Returns the capture
 // id.
 func (a *App) StartRemoteCapture(cfg packetcap.CaptureConfig, user, password string) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupPacketCapture); err != nil {
+		return "", err
+	}
 	// Remote captures must carry the resolved SSH target before the manager
 	// will accept them; resolve from the saved connection now.
 	r, err := a.resolveRemoteSSH(cfg.RemoteConnID, user, password)
@@ -3326,6 +3466,9 @@ func (a *App) firewallResolve(connID, user, password string) (*firewall.Resolved
 // firewalld nor ufw is present. user/password are inline credentials resolved
 // by the frontend for a connection with nothing saved.
 func (a *App) FirewallProbe(connID, user, password string) (*firewall.Status, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupFirewall); err != nil {
+		return nil, err
+	}
 	r, err := a.firewallResolve(connID, user, password)
 	if err != nil {
 		return nil, err
@@ -3345,6 +3488,9 @@ func (a *App) FirewallProbe(connID, user, password string) (*firewall.Status, er
 
 // FirewallSetEnabled turns the detected firewall on (enable) or off (disable).
 func (a *App) FirewallSetEnabled(connID, user, password string, enable bool) error {
+	if err := a.requireServerGroup(serverpolicy.GroupFirewall); err != nil {
+		return err
+	}
 	r, err := a.firewallResolve(connID, user, password)
 	if err != nil {
 		return err
@@ -3361,6 +3507,9 @@ func (a *App) FirewallSetEnabled(connID, user, password string, enable bool) err
 // (systemctl enable/disable). It does not change the current runtime state or
 // rules, so a lockout check is not needed.
 func (a *App) FirewallSetAutoStart(connID, user, password string, enable bool) error {
+	if err := a.requireServerGroup(serverpolicy.GroupFirewall); err != nil {
+		return err
+	}
 	r, err := a.firewallResolve(connID, user, password)
 	if err != nil {
 		return err
@@ -3377,6 +3526,9 @@ func (a *App) FirewallSetAutoStart(connID, user, password string, enable bool) e
 // configuration. For firewalld this deliberately does not reload the runtime
 // configuration; FirewallApplyConfig performs that separate step.
 func (a *App) FirewallSaveConfig(connID, user, password string, rules []firewall.PortRule) error {
+	if err := a.requireServerGroup(serverpolicy.GroupFirewall); err != nil {
+		return err
+	}
 	r, err := a.firewallResolve(connID, user, password)
 	if err != nil {
 		return err
@@ -3387,6 +3539,9 @@ func (a *App) FirewallSaveConfig(connID, user, password string, rules []firewall
 // FirewallApplyConfig reloads the persistent configuration into the running
 // firewall after verifying that SSH cannot be locked out.
 func (a *App) FirewallApplyConfig(connID, user, password string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupFirewall); err != nil {
+		return err
+	}
 	r, err := a.firewallResolve(connID, user, password)
 	if err != nil {
 		return err
@@ -3396,6 +3551,9 @@ func (a *App) FirewallApplyConfig(connID, user, password string) error {
 
 // FirewallListRules returns the current port rules for display.
 func (a *App) FirewallListRules(connID, user, password string) ([]firewall.PortRule, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupFirewall); err != nil {
+		return nil, err
+	}
 	r, err := a.firewallResolve(connID, user, password)
 	if err != nil {
 		return nil, err

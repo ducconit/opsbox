@@ -33,7 +33,7 @@ import { usePanelStore } from '../stores/panelStore'
 import { InputValidationError, validateObject, validateRequiredString } from '../utils/runtimeTypeCheck'
 import { chat } from './llm'
 import { executeCommand, startCommand } from './terminalAgent'
-import { approveTool, getRisk, runAgent, VALID_RISK } from './agent'
+import { approveTool, getRisk, resetProvenanceWindows, runAgent, VALID_RISK } from './agent'
 
 const mockExecuteCommand = vi.mocked(executeCommand)
 const mockStartCommand = vi.mocked(startCommand)
@@ -41,6 +41,7 @@ const mockStartCommand = vi.mocked(startCommand)
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  resetProvenanceWindows()
   settings.ai.maxTurns = 0
   useTabStore().clearAILockedPanels()
 })

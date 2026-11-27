@@ -1054,27 +1054,25 @@
       <div v-if="settingsStore.activeCategory === 'about'" class="settings-section">
         <h2 class="section-title">{{ t('settings.about') }}</h2>
         <div class="about-content">
-          <div class="about-appname">uniTerm</div>
+          <div class="about-appname">OpsBox</div>
           <p class="about-desc">{{ t('settings.aboutDesc') }}</p>
           <div class="about-version">
             {{ t('settings.version') }}: {{ updateCheck.updateInfo?.current || '...' }}
           </div>
-          <div class="about-links">
-            <a href="#" class="about-link" @click.prevent="openExternalUrl('https://uniterm.net')">
-              <Globe :size="'0.875rem'" class="about-link-icon" />
-              {{ t('settings.homepage') }}
+          <div class="about-author">
+            {{ t('settings.author') }}:
+            <a href="#" class="about-link" @click.prevent="openExternalUrl('https://github.com/ducconit')">
+              DNT (@ducconit)
             </a>
-            <a href="#" class="about-link" @click.prevent="openExternalUrl(locale === 'zh-CN' ? 'https://uniterm.net/guide/zh/introduction' : 'https://uniterm.net/guide/en/introduction')">
-              <BookOpen :size="'0.875rem'" class="about-link-icon" />
-              {{ t('settings.userManual') }}
+          </div>
+          <div class="about-links">
+            <a href="#" class="about-link" @click.prevent="openExternalUrl('https://github.com/ducconit/opsbox')">
+              <GitHubLogo class="about-link-icon" />
+              GitHub (ducconit/opsbox)
             </a>
             <a href="#" class="about-link" @click.prevent="openExternalUrl('https://github.com/ys-ll/uniterm')">
               <GitHubLogo class="about-link-icon" />
-              GitHub
-            </a>
-            <a href="#" class="about-link" @click.prevent="openExternalUrl('https://gitee.com/ys-l/uniterm')">
-              <GiteeLogo class="about-link-icon" />
-              Gitee
+              Based on ys-ll/uniterm (Apache-2.0)
             </a>
           </div>
           <!-- In-app update download is desktop-only; mobile updates via APK and
@@ -1832,7 +1830,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed, onMounted, onUnmounted, onActivated } from 'vue'
-import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive } from '@lucide/vue'
+import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Keyboard, Plus, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive } from '@lucide/vue'
 import { msg } from '../services/message'
 import { isWebServerMode, openExternalUrl, pickAndStageLocalFileInBrowser } from '../services/webSftpBridge'
 
@@ -1858,7 +1856,6 @@ import MenuSubmenu from './MenuSubmenu.vue'
 import MenuDivider from './MenuDivider.vue'
 import CommandsManager from './CommandsManager.vue'
 import GitHubLogo from './icons/GitHubLogo.vue'
-import GiteeLogo from './icons/GiteeLogo.vue'
 import type { AIModelConfig, ShortcutAction, KeyBinding, KeyboardSettings } from '../types/settings'
 import { DEFAULT_MCP_SETTINGS } from '../types/mcp'
 import type { MCPStatus } from '../types/mcp'
@@ -3890,6 +3887,14 @@ async function onToggleSystemTitleBar(v: boolean) {
   font-size: 0.75rem;
   color: var(--text-muted);
   font-family: var(--font-mono);
+}
+.about-author {
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
 }
 .about-links {
   display: flex;

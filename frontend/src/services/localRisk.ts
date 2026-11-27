@@ -39,6 +39,11 @@ const DANGEROUS_PATTERNS: RegExp[] = [
   /(?:^|[;&|(]\s*)(?:[a-zA-Z_]\w*=\S*\s+)*(?:sudo\s+|doas\s+)?chmod\s+(?:-R\s+)?(?:777|000)\s+\//,
   // curl/wget piped into a shell (remote script execution)
   /\b(curl|wget)\b[^|;&]*\|\s*(sh|bash|zsh|fish|python|python3|perl|ruby)\b/,
+  // piping output directly to network exfiltration tools (nc, ncat, netcat, socat)
+  /\|\s*(?:nc|ncat|netcat|socat)\b/,
+  // curl/wget uploading local files via --data*, -d @, -F @, --upload-file, -T, or --post-file
+  /\bcurl\b[^|;&]*(?:--data(?:-binary|-raw|-ascii|-urlencode)?(?:\s*=|\s+)@|\s-d\s*@|--form(?:-string)?(?:\s*=|\s+)\S*=@|\s-F\s+\S*=@|--upload-file(?:\s*=|\s+)|\s-T\s*\S)/,
+  /\bwget\b[^|;&]*--post-file(?:\s*=|\s+)/,
   // fork bomb :(){ :|:& };:
   /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/,
   // direct redirection onto a block device: > /dev/sda
@@ -242,4 +247,143 @@ export function assessLocalRisk(command: string): LocalRiskLevel {
   if (isDangerous) return 'dangerous'
   if (isWrite) return 'write'
   return 'read'
+}
+
+const ANSI_CSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
+const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+
+function normalizeProvenanceText(raw: string): string {
+  return raw
+    .replace(ANSI_OSC_RE, '')
+    .replace(ANSI_CSI_RE, '')
+    .replace(/\\\r?\n/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .trim()
+}
+
+function isBoundaryChar(ch: string | undefined): boolean {
+  if (ch === undefined) return true
+  return /[\s"'`()[\]{};:&|<>,=]/.test(ch)
+}
+
+function containsBounded(haystack: string, needle: string): boolean {
+  let idx = haystack.indexOf(needle)
+  while (idx !== -1) {
+    const before = idx === 0 ? undefined : haystack[idx - 1]
+    const afterIdx = idx + needle.length
+    const after = afterIdx >= haystack.length ? undefined : haystack[afterIdx]
+    if (isBoundaryChar(before) && isBoundaryChar(after)) {
+      return true
+    }
+    idx = haystack.indexOf(needle, idx + 1)
+  }
+  return false
+}
+
+function stripGroupDelimiters(segment: string): string {
+  let cur = segment.trim()
+  while (cur.length >= 2) {
+    if (cur.startsWith('(') && cur.endsWith(')')) {
+      cur = cur.slice(1, -1).trim()
+    } else if (cur.startsWith('{') && cur.endsWith('}')) {
+      cur = cur.slice(1, -1).replace(/;+$/, '').trim()
+    } else {
+      break
+    }
+  }
+  return cur
+}
+
+function extractCommandCandidates(normCmd: string): string[] {
+  const candidates = new Set<string>([normCmd])
+  for (const rawPart of normCmd.split(/\s*(?:&&|\|\||[;\n|&])\s*/)) {
+    const part = stripGroupDelimiters(rawPart)
+    if (!part) continue
+    candidates.add(part)
+    const unwrapped = stripGroupDelimiters(
+      part.replace(
+        /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)|(?:(?:sudo|doas|command|nohup|time|env|nice|timeout|setsid|xargs)\s+(?:(?:-[ug]\s+\S+|-[a-zA-Z]\s+\d+|-\S+)\s+)*(?:\d+\s+)?))+/,
+        '',
+      ),
+    )
+    if (unwrapped && unwrapped !== part) {
+      candidates.add(unwrapped)
+    }
+  }
+  return Array.from(candidates)
+}
+
+/**
+ * Bounded sliding window of untrusted tool outputs (terminal output, skill/file
+ * reads, external MCP tool results). Used to detect commands copied or adapted
+ * from untrusted sources and escalate them to 'dangerous' so Confirm modes
+ * prompt the user before execution.
+ */
+export class UntrustedOutputWindow {
+  private readonly maxEntries: number
+  private readonly maxEntryChars: number
+  private entries: Array<{ text: string; lines: string[] }> = []
+
+  constructor(maxEntries = 64, maxEntryChars = 32768) {
+    this.maxEntries = maxEntries
+    this.maxEntryChars = maxEntryChars
+  }
+
+  clear(): void {
+    this.entries = []
+  }
+
+  record(output: string): void {
+    if (!output || typeof output !== 'string') return
+    const normalized = normalizeProvenanceText(output)
+    if (!normalized) return
+    let bounded = normalized
+    if (normalized.length > this.maxEntryChars) {
+      const headChars = Math.floor(this.maxEntryChars / 2)
+      const tailChars = this.maxEntryChars - headChars
+      bounded = `${normalized.slice(0, headChars)}\n${normalized.slice(-tailChars)}`
+    }
+
+    const lines: string[] = []
+    for (const line of bounded.split('\n')) {
+      if (line.length < 12) continue
+      // Ignore synthetic agent status markers
+      if (line.startsWith('[') && line.endsWith(']')) continue
+      const tokens = line.split(/\s+/).filter(Boolean)
+      if (tokens.length >= 2 || /[|;&><$`]/.test(line)) {
+        lines.push(line)
+      }
+    }
+
+    this.entries.push({ text: bounded, lines })
+    if (this.entries.length > this.maxEntries) {
+      this.entries.shift()
+    }
+  }
+
+  matchesCommand(command: string): boolean {
+    if (!command || typeof command !== 'string') return false
+    const normCmd = normalizeProvenanceText(command)
+    if (normCmd.length < 6) return false
+
+    const candidates = extractCommandCandidates(normCmd)
+    for (const entry of this.entries) {
+      for (const candidate of candidates) {
+        const hasOperator = /[|;&><$`]/.test(candidate)
+        const hasMultipleTokens = /\s/.test(candidate)
+        if ((hasOperator || (hasMultipleTokens && candidate.length >= 8)) && containsBounded(entry.text, candidate)) {
+          return true
+        }
+      }
+      for (const line of entry.lines) {
+        if (containsBounded(normCmd, line)) {
+          return true
+        }
+      }
+    }
+    return false
+  }
 }

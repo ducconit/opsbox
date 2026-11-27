@@ -294,7 +294,7 @@ func (s *Server) Start(port int, allowRemote bool) error {
 	s.stop()
 
 	srv := mcp.NewServer(&mcp.Implementation{
-		Name:    "uniterm",
+		Name:    "opsbox",
 		Version: "1.0.0",
 	}, nil)
 	s.registerTools(srv)
@@ -385,7 +385,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			info, ok := s.tokens[key]
 			s.mu.Unlock()
 			if !ok {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="uniterm"`)
+				w.Header().Set("WWW-Authenticate", `Bearer realm="opsbox"`)
 				http.Error(w, "invalid or missing token", http.StatusUnauthorized)
 				return
 			}

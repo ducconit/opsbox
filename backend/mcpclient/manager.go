@@ -75,7 +75,7 @@ func NewManager(configStore *store.MCPClientStore) *Manager {
 
 // defaultDial connects via the go-sdk transport matching cfg.Transport.
 func (m *Manager) defaultDial(ctx context.Context, cfg store.MCPClientConfig) (Session, error) {
-	client := mcp.NewClient(&mcp.Implementation{Name: "uniterm-mcp-client", Version: "1.0.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "opsbox-mcp-client", Version: "1.0.0"}, nil)
 
 	var transport mcp.Transport
 	switch cfg.Transport {

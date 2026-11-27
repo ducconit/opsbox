@@ -2,7 +2,9 @@ package update
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/minio/selfupdate"
 	"github.com/ys-ll/uniterm/backend/log"
@@ -19,11 +21,30 @@ func (m *Manager) Apply(onProgress func(Progress)) error {
 	return m.applyPlatform(pend, onProgress)
 }
 
+// verifyStagedFile re-hashes path against expectedSHA256 immediately before
+// privileged/binary apply so tampering in the staging dir is caught.
+func verifyStagedFile(path, expectedSHA256 string) error {
+	if !isValidSHA256(expectedSHA256) {
+		return errors.New("staged update missing valid sha256")
+	}
+	got, err := sha256File(path)
+	if err != nil {
+		return fmt.Errorf("re-hash %s: %w", path, err)
+	}
+	if !strings.EqualFold(got, expectedSHA256) {
+		return fmt.Errorf("staged file sha256 mismatch: got %s want %s", got, expectedSHA256)
+	}
+	return nil
+}
+
 // applyBinary replaces the running executable with newBinary using
 // minio/selfupdate (which handles the Windows locked-file rename dance and
 // Unix permission semantics). A backup copy of the current binary is kept at
-// <exe>.uniterm-old and removed on success or used for a best-effort rollback.
-func applyBinary(newBinary string, onProgress func(Progress)) error {
+// <exe>.opsbox-old and removed on success or used for a best-effort rollback.
+func applyBinary(newBinary, expectedSHA256 string, onProgress func(Progress)) error {
+	if err := verifyStagedFile(newBinary, expectedSHA256); err != nil {
+		return err
+	}
 	if onProgress != nil {
 		onProgress(Progress{Phase: "applying", Total: -1})
 	}
@@ -33,7 +54,7 @@ func applyBinary(newBinary string, onProgress func(Progress)) error {
 		return err
 	}
 
-	backupPath := exe + ".uniterm-old"
+	backupPath := exe + ".opsbox-old"
 	backedUp := false
 	if data, err := os.ReadFile(exe); err == nil {
 		if werr := os.WriteFile(backupPath, data, 0755); werr == nil {

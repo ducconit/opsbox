@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/ys-ll/uniterm/backend/platform"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/japanese"
@@ -52,6 +53,9 @@ func (a *App) EncodeVNCClipboardText(text, charset string) (string, error) {
 // UUIDs (the connection is the user's saved record; the session is the
 // live runtime object created via CreateSession).
 func (a *App) X11DesktopConnect(connectionID string, sessionID string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupX11Desktop); err != nil {
+		return err
+	}
 	if a.connectionStore == nil || a.sessionManager == nil {
 		return fmt.Errorf("connection store or session manager not initialized")
 	}
@@ -81,6 +85,9 @@ func (a *App) X11DesktopConnect(connectionID string, sessionID string) error {
 			return err
 		}
 		cfg = &m
+	}
+	if err := a.confineConnectionConfig(cfg); err != nil {
+		return err
 	}
 
 	sess, ok := a.sessionManager.Get(sessionID)

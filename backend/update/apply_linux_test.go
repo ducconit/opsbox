@@ -22,7 +22,7 @@ func fakeLookPath(available ...string) func(string) (string, error) {
 }
 
 func TestPackageInstallCommand(t *testing.T) {
-	pkg := "/tmp/uniterm-update-1/uniterm-linux-amd64-v1.9.3.deb"
+	pkg := "/tmp/opsbox-update-1/opsbox-linux-amd64-v1.9.3.deb"
 	got, err := packageInstallCommand("deb", pkg, fakeLookPath("pkexec", "apt-get", "dpkg"))
 	if err != nil {
 		t.Fatal(err)
@@ -46,18 +46,18 @@ func TestPackageInstallCommand(t *testing.T) {
 
 func TestListContainsAny(t *testing.T) {
 	dir := t.TempDir()
-	list := filepath.Join(dir, "uniterm.list")
-	os.WriteFile(list, []byte("/.\n/usr\n/usr/bin\n/usr/bin/uniterm\n"), 0644)
-	if !listContainsAny(list, []string{"/usr/bin/uniterm"}) {
+	list := filepath.Join(dir, "opsbox.list")
+	os.WriteFile(list, []byte("/.\n/usr\n/usr/bin\n/usr/bin/opsbox\n"), 0644)
+	if !listContainsAny(list, []string{"/usr/bin/opsbox"}) {
 		t.Error("exact path should match")
 	}
-	if !listContainsAny(list, []string{"/bin/uniterm"}) {
+	if !listContainsAny(list, []string{"/bin/opsbox"}) {
 		t.Error("merged-usr spelling should match")
 	}
-	if listContainsAny(list, []string{"/home/u/bin/uniterm"}) {
+	if listContainsAny(list, []string{"/home/u/bin/opsbox"}) {
 		t.Error("portable path must not match")
 	}
-	if listContainsAny(filepath.Join(dir, "missing.list"), []string{"/usr/bin/uniterm"}) {
+	if listContainsAny(filepath.Join(dir, "missing.list"), []string{"/usr/bin/opsbox"}) {
 		t.Error("missing list must not match")
 	}
 }

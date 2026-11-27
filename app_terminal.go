@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/mcp"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
 )
@@ -37,6 +38,14 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 	// browses the same filesystem, so it is disabled for the same reason.
 	if serverMode && (sessionType == "local" || sessionType == "local-file") {
 		return nil, fmt.Errorf("local terminals are disabled in server mode")
+	}
+	if serverMode && sessionType == "database" && strings.EqualFold(config.DBType, "sqlite") && !serverpolicy.Current().Allows(serverpolicy.GroupLocalFilesystem) {
+		return nil, fmt.Errorf("server mode: sqlite databases are disabled by server policy")
+	}
+	if serverMode && sessionType == "container-file" && config.ContainerTransport == "local" {
+		if err := a.requireServerGroup(serverpolicy.GroupWorkerDocker); err != nil {
+			return nil, err
+		}
 	}
 	log.Writef("[CreateSession] type=%s, dbType=%s, host=%s, port=%d, user=%s, dbName=%s, name=%s",
 		sessionType, config.DBType, config.Host, config.Port, config.User, config.DBName, config.Name)
@@ -61,6 +70,9 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 		return nil, err
 	}
 	config = mc
+	if err := a.confineConnectionConfig(&config); err != nil {
+		return nil, err
+	}
 	s, err := a.sessionManager.Create(sessionType, config)
 	if err != nil {
 		log.Writef("[CreateSession] manager.Create failed: %v", err)
@@ -537,6 +549,9 @@ func (a *App) SessionStart(sessionID string, config session.ConnectionConfig) er
 		return err
 	}
 	config = mc
+	if err := a.confineConnectionConfig(&config); err != nil {
+		return err
+	}
 	a.launchConnectGoroutine(s, config.Type, config)
 	return nil
 }
@@ -725,7 +740,11 @@ func (a *App) SessionWriteBinary(sessionID string, base64Data string) error {
 }
 
 func (a *App) ReadFileBase64(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(confined)
 	if err != nil {
 		return "", fmt.Errorf("read file: %w", err)
 	}
@@ -733,17 +752,25 @@ func (a *App) ReadFileBase64(path string) (string, error) {
 }
 
 func (a *App) FileSize(path string) (int64, error) {
-	info, err := os.Stat(path)
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return 0, err
+	}
+	info, err := os.Stat(confined)
 	if err != nil {
 		return 0, fmt.Errorf("stat file: %w", err)
 	}
 	if info.IsDir() {
-		return 0, fmt.Errorf("path is a directory: %s", path)
+		return 0, fmt.Errorf("path is a directory: %s", confined)
 	}
 	return info.Size(), nil
 }
 
 func (a *App) ReadFileChunkBase64(path string, offset int64, length int64) (string, error) {
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return "", err
+	}
 	if offset < 0 {
 		return "", fmt.Errorf("offset must be non-negative")
 	}
@@ -751,7 +778,7 @@ func (a *App) ReadFileChunkBase64(path string, offset int64, length int64) (stri
 		return "", fmt.Errorf("length must be positive")
 	}
 
-	f, err := os.Open(path)
+	f, err := os.Open(confined)
 	if err != nil {
 		return "", fmt.Errorf("open file: %w", err)
 	}
@@ -762,7 +789,7 @@ func (a *App) ReadFileChunkBase64(path string, offset int64, length int64) (stri
 		return "", fmt.Errorf("stat file: %w", err)
 	}
 	if info.IsDir() {
-		return "", fmt.Errorf("path is a directory: %s", path)
+		return "", fmt.Errorf("path is a directory: %s", confined)
 	}
 	if offset >= info.Size() {
 		return "", nil
@@ -780,14 +807,23 @@ func (a *App) ReadFileChunkBase64(path string, offset int64, length int64) (stri
 }
 
 func (a *App) WriteFileBase64(path string, base64Data string) error {
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return err
+	}
 	data, err := base64.StdEncoding.DecodeString(base64Data)
 	if err != nil {
 		return fmt.Errorf("decode base64: %w", err)
 	}
-	return os.WriteFile(path, data, 0644)
+	return os.WriteFile(confined, data, 0644)
 }
 
 func (a *App) AppendFileBase64(path string, base64Data string, offset int64) error {
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return err
+	}
+	path = confined
 	data, err := base64.StdEncoding.DecodeString(base64Data)
 	if err != nil {
 		return fmt.Errorf("decode base64: %w", err)
@@ -1219,6 +1255,13 @@ func (a *App) EnableSessionOutputLog(panelID, dir string) (string, error) {
 		dir = a.customLogDir
 		a.sessionLogSettingsMu.RUnlock()
 	}
+	if dir != "" {
+		confinedDir, err := a.confineServerPath(dir)
+		if err != nil {
+			return "", err
+		}
+		dir = confinedDir
+	}
 	name, host, protocol := a.panelLogTitle(panelID)
 	a.sessionLogSettingsMu.RLock()
 	filenameTemplate := a.sessionLogFilename
@@ -1301,12 +1344,20 @@ func (a *App) GetSessionOutputLogInfo(panelID string) SessionLogInfo {
 // the mkdir the explorer call on a not-yet-created directory is a silent
 // no-op.
 func (a *App) OpenSessionLogDir() error {
+	if err := a.requireServerGroup(serverpolicy.GroupExternalEditor); err != nil {
+		return err
+	}
 	a.sessionLogSettingsMu.RLock()
 	dir := a.customLogDir
 	a.sessionLogSettingsMu.RUnlock()
 	if dir == "" {
 		dir = session.DefaultSessionLogDir()
 	}
+	confined, err := a.confineServerPath(dir)
+	if err != nil {
+		return err
+	}
+	dir = confined
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("mkdir log dir %s: %w", dir, err)
 	}
@@ -1318,6 +1369,14 @@ func (a *App) OpenSessionLogDir() error {
 // restores the OS default. Existing log files are not migrated; the
 // change only affects logs enabled after this call.
 func (a *App) SetDefaultSessionLogDir(dir string) {
+	if strings.TrimSpace(dir) != "" {
+		confined, err := a.confineServerPath(dir)
+		if err != nil {
+			log.Writef("SetDefaultSessionLogDir denied: %v", err)
+			return
+		}
+		dir = confined
+	}
 	a.sessionLogSettingsMu.Lock()
 	a.customLogDir = dir
 	a.sessionLogSettingsMu.Unlock()

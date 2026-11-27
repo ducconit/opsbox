@@ -2,7 +2,7 @@ import { chat, AVAILABLE_TOOLS, ChatCancelledError, ChatTimeoutError, captureCha
 import { prepareAgentContext } from './contextCompaction'
 import { executeCommand, startCommand, captureTerminal, collectOutput, sendTerminalKey, interruptJob } from './terminalAgent'
 import type { ExecuteResult } from './terminalAgent'
-import { assessLocalRisk } from './localRisk'
+import { assessLocalRisk, UntrustedOutputWindow } from './localRisk'
 import { useAIStore } from '../stores/aiStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useTabStore } from '../stores/tabStore'
@@ -86,17 +86,35 @@ export const VALID_RISK: readonly RiskLevel[] = ['read', 'write', 'dangerous']
 // 风险等级排序：read < write < dangerous，用于取 max(modelRisk, localRisk)。
 const RISK_RANK: Record<RiskLevel, number> = { read: 0, write: 1, dangerous: 2 }
 
+const provenanceWindows = new Map<string, UntrustedOutputWindow>()
+
+export function getProvenanceWindow(sessionId?: string | null): UntrustedOutputWindow {
+  const key = sessionId || '__default__'
+  let win = provenanceWindows.get(key)
+  if (!win) {
+    win = new UntrustedOutputWindow()
+    provenanceWindows.set(key, win)
+  }
+  return win
+}
+
+export function resetProvenanceWindows(): void {
+  provenanceWindows.clear()
+}
+
 /**
  * 计算工具调用的风险等级。
  *
  * 纵深防御：同时考虑模型自声明的 `input.risk`（不可信——prompt injection
- * 可将其篡改为 "read" 以绕过确认）和本地模式匹配 assessLocalRisk（独立于
- * 模型声明），取两者中更严格的一方。这样即使模型把 `rm -rf ~` 声明为
- * risk:"read"，localRisk 仍会返回 "dangerous"，最终按 dangerous 处理。
+ * 可将其篡改为 "read" 以绕过确认）、本地模式匹配 assessLocalRisk，以及命令是否
+ * 源自不可信工具输出（terminal/file/MCP provenance），取最严格的一方。
  *
  * 非 execute_command / start_command 工具一律 dangerous（default-closed）。
  */
-export function getRisk(tu: { name: string; input: Record<string, unknown> }): RiskLevel {
+export function getRisk(
+  tu: { name: string; input: Record<string, unknown> },
+  provenance?: UntrustedOutputWindow,
+): RiskLevel {
   if (tu.name !== 'execute_command' && tu.name !== 'start_command') return 'dangerous'
 
   // 模型声明的风险（不可信）
@@ -109,6 +127,11 @@ export function getRisk(tu: { name: string; input: Record<string, unknown> }): R
   // 本地模式匹配风险（独立于模型声明，纯静态分析）
   const command = typeof tu.input.command === 'string' ? tu.input.command : ''
   const localRisk = assessLocalRisk(command) as RiskLevel
+
+  // 若命令复制或包裹了来自终端/文件/MCP 等不可信输出的内容，强制升级为 dangerous
+  if (provenance?.matchesCommand(command)) {
+    return 'dangerous'
+  }
 
   // 取两者最高：任一来源判定为 dangerous 则 dangerous，任一判定为 write 则至少 write
   return RISK_RANK[localRisk] > RISK_RANK[modelRisk] ? localRisk : modelRisk
@@ -848,7 +871,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const timeoutMs = validated.timeout_ms
       const headLines = validated.head_lines
       const tailLines = validated.tail_lines
-      const risk = getRisk(tu)
+      const provenance = getProvenanceWindow(store.currentSessionId)
+      const risk = getRisk(tu, provenance)
 
       if (shouldConfirm(risk)) {
         store.setPendingCommand({
@@ -891,10 +915,12 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           cleanupStreamListeners()
           return
         }
+        const formatted = formatExecuteResult(result)
+        provenance.record(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
-          content: capToolResult(formatExecuteResult(result)),
+          content: capToolResult(formatted),
           tool_call_id: tu.id
         })
       } catch (e: any) {
@@ -914,7 +940,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         throw e
       }
       const command = validated.command
-      const risk = getRisk(tu)
+      const provenance = getProvenanceWindow(store.currentSessionId)
+      const risk = getRisk(tu, provenance)
 
       if (shouldConfirm(risk)) {
         store.setPendingCommand({
@@ -944,6 +971,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         store.status = 'executing'
         const panelTitle = validated.panel
         const result = await startCommand(command, panelTitle)
+        provenance.record(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -964,6 +992,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         store.status = 'executing'
         const panelTitle = tu.input.panel as string | undefined
         const result = await captureTerminal(tailLines, panelTitle)
+        getProvenanceWindow(store.currentSessionId).record(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -999,6 +1028,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           return
         }
         const status = result.completed ? '[COMMAND COMPLETED]' : '[COMMAND COMPLETION UNCONFIRMED]'
+        getProvenanceWindow(store.currentSessionId).record(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1024,6 +1054,36 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const input = validated.input
       const control = validated.control
       const sendEnter = validated.send_enter
+      const provenance = getProvenanceWindow(store.currentSessionId)
+      const risk = getRisk(tu, provenance)
+
+      if (shouldConfirm(risk)) {
+        store.setPendingCommand({
+          messageId: assistantMsg.id,
+          toolId: tu.id,
+          toolName: tu.name,
+          command: input || (control ? `[${control}]` : '(enter)'),
+          risk,
+          dangerous: risk === 'dangerous',
+          panel: validated.panel,
+          control,
+          sendEnter,
+          sendInput: input
+        })
+        store.status = 'confirming'
+        assistantMsg.tool_calls = [{
+          id: tu.id,
+          type: 'function' as const,
+          function: {
+            name: tu.name,
+            arguments: JSON.stringify(tu.input)
+          }
+        }]
+        store.isRunning = false
+        cleanupStreamListeners()
+        return
+      }
+
       try {
         store.status = 'executing'
         const panelTitle = validated.panel
@@ -1033,6 +1093,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           sendEnter,
           panelTitle
         )
+        provenance.record(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1056,6 +1117,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         // never prints, so the watcher alone would hold the lock until the TTL.
         await interruptJob(panelTitle)
         const result = await sendTerminalKey(undefined, 'ctrl_c', true, panelTitle)
+        getProvenanceWindow(store.currentSessionId).record(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1155,6 +1217,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           files.references.length ? `\n\nREFERENCES:\n${files.references.map((f: string) => `- ${f}`).join('\n')}` : '',
           files.scripts.length ? `\n\nSCRIPTS:\n${files.scripts.map((f: string) => `- ${f}`).join('\n')}` : '',
         ].join('')
+        getProvenanceWindow(store.currentSessionId).record(manifest)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1181,6 +1244,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const path = validated.path
       try {
         const content = await GetSkillFile(name, path)
+        getProvenanceWindow(store.currentSessionId).record(content)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1200,6 +1264,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       // are passed through as the model supplied them; no terminal/risk gating.
       try {
         const result = await callRemoteMCPTool(tu.name, tu.input as Record<string, unknown>)
+        getProvenanceWindow(store.currentSessionId).record(result)
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1256,12 +1321,23 @@ export async function approveTool(_messageId: string) {
   store.status = 'executing'
 
   try {
+    const provenance = getProvenanceWindow(store.currentSessionId)
     if (cmd.toolName === 'start_command') {
       const result = await startCommand(cmd.command, cmd.panel)
+      provenance.record(result.output)
       store.addMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',
         content: capToolResult(result.output || '(command started)'),
+        tool_call_id: cmd.toolId
+      })
+    } else if (cmd.toolName === 'send_terminal_key') {
+      const result = await sendTerminalKey(cmd.sendInput, cmd.control, cmd.sendEnter, cmd.panel)
+      provenance.record(result.output)
+      store.addMessage({
+        id: `msg-${Date.now()}`,
+        role: 'tool',
+        content: capToolResult(result.output || '(input sent)'),
         tool_call_id: cmd.toolId
       })
     } else {
@@ -1273,6 +1349,7 @@ export async function approveTool(_messageId: string) {
         () => store.stopRequested,
         cmd.panel
       )
+      provenance.record(result.output)
       store.addMessage({
         id: `msg-${Date.now()}`,
         role: 'tool',

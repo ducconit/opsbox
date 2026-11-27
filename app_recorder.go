@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ys-ll/uniterm/backend/recorder"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 )
 
 // app_recorder.go exposes the terminal recorder (asciinema cast v2) as Wails
@@ -33,12 +34,20 @@ func (a *App) RecorderStart(sessionID string, width int, height int, title strin
 // No-op (returns nil) if the path is not an open recording — the frontend
 // data path must not error when a recording was stopped concurrently.
 func (a *App) RecorderWriteData(filePath string, data string) error {
-	return recorderInst().WriteRecordingData(filePath, data)
+	confined, err := a.confineServerPath(filePath)
+	if err != nil {
+		return err
+	}
+	return recorderInst().WriteRecordingData(confined, data)
 }
 
 // RecorderStop flushes and closes the recording at filePath. Idempotent.
 func (a *App) RecorderStop(filePath string) error {
-	return recorderInst().StopRecording(filePath)
+	confined, err := a.confineServerPath(filePath)
+	if err != nil {
+		return err
+	}
+	return recorderInst().StopRecording(confined)
 }
 
 // RecorderIsRecording reports whether filePath is currently being recorded.
@@ -55,17 +64,28 @@ func (a *App) RecorderList() ([]recorder.RecordingInfo, error) {
 // RecorderDelete removes a cast file from disk. If the recording is open it
 // is stopped first.
 func (a *App) RecorderDelete(filePath string) error {
-	return recorderInst().DeleteRecording(filePath)
+	confined, err := a.confineServerPath(filePath)
+	if err != nil {
+		return err
+	}
+	return recorderInst().DeleteRecording(confined)
 }
 
 // RecorderGetContent reads the entire cast file as a string. The frontend
 // player parses the header + data rows to drive xterm.js replay.
 func (a *App) RecorderGetContent(filePath string) (string, error) {
-	return recorderInst().GetRecordingContent(filePath)
+	confined, err := a.confineServerPath(filePath)
+	if err != nil {
+		return "", err
+	}
+	return recorderInst().GetRecordingContent(confined)
 }
 
 // RecorderOpenDir opens the records directory in the OS file manager.
 func (a *App) RecorderOpenDir() error {
+	if err := a.requireServerGroup(serverpolicy.GroupExternalEditor); err != nil {
+		return err
+	}
 	dir := recorderInst().RecordsDir()
 	if dir == "" {
 		return fmt.Errorf("recorder: records directory unavailable")

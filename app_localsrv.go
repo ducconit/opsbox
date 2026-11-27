@@ -11,11 +11,15 @@ package main
 
 import (
 	"github.com/ys-ll/uniterm/backend/localsrv"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 )
 
 // StartHTTPServer starts an HTTP file server serving rootDir on port.
 // When listDir is true, directory contents are listed. Returns the server id.
 func (a *App) StartHTTPServer(rootDir string, port int, listDir bool, timeoutSeconds int) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupLocalServices); err != nil {
+		return "", err
+	}
 	return a.localsrvManager.StartHTTPServer(localsrv.HTTPConfig{
 		RootDir:        rootDir,
 		Port:           port,
@@ -27,6 +31,9 @@ func (a *App) StartHTTPServer(rootDir string, port int, listDir bool, timeoutSec
 // StartTFTPServer starts a TFTP server serving rootDir on UDP port.
 // blockSize overrides the default 512-byte block size. Returns the server id.
 func (a *App) StartTFTPServer(rootDir string, port, blockSize int, timeoutSeconds int) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupLocalServices); err != nil {
+		return "", err
+	}
 	return a.localsrvManager.StartTFTPServer(localsrv.TFTPConfig{
 		RootDir:        rootDir,
 		Port:           port,
@@ -39,6 +46,9 @@ func (a *App) StartTFTPServer(rootDir string, port, blockSize int, timeoutSecond
 // local shell plus an SFTP subsystem restricted to rootDir. Authentication is
 // by username/password; both are required. Returns the server id.
 func (a *App) StartSSHServer(rootDir string, port int, username, password string, timeoutSeconds int) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupLocalServices); err != nil {
+		return "", err
+	}
 	return a.localsrvManager.StartSSHServer(localsrv.SSHConfig{
 		RootDir:        rootDir,
 		Port:           port,
@@ -51,6 +61,9 @@ func (a *App) StartSSHServer(rootDir string, port int, username, password string
 // StartFTPServer starts an FTP server serving rootDir on port.
 // When anonymous is true, any login is accepted. Returns the server id.
 func (a *App) StartFTPServer(rootDir string, port int, username, password string, anonymous, utf8 bool, timeoutSeconds int) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupLocalServices); err != nil {
+		return "", err
+	}
 	return a.localsrvManager.StartFTPServer(localsrv.FTPConfig{
 		RootDir:        rootDir,
 		Port:           port,
@@ -64,12 +77,18 @@ func (a *App) StartFTPServer(rootDir string, port int, username, password string
 
 // StopLocalServer stops a running local server by id. A no-op for unknown ids.
 func (a *App) StopLocalServer(id string) {
+	if a.requireServerGroup(serverpolicy.GroupLocalServices) != nil {
+		return
+	}
 	a.localsrvManager.Stop(id)
 }
 
 // StartTelnetServer starts a Telnet server on port. The password is required.
 // Returns the server id.
 func (a *App) StartTelnetServer(port int, password string, timeoutSeconds int) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupLocalServices); err != nil {
+		return "", err
+	}
 	return a.localsrvManager.StartTelnetServer(localsrv.TelnetConfig{
 		Port:           port,
 		Password:       password,
@@ -80,6 +99,9 @@ func (a *App) StartTelnetServer(port int, password string, timeoutSeconds int) (
 // StartNFSServer starts the experimental NFSv4 server on port. The filesystem
 // is in-memory (data lost on stop). Returns the server id.
 func (a *App) StartNFSServer(port int, timeoutSeconds int) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupLocalServices); err != nil {
+		return "", err
+	}
 	return a.localsrvManager.StartNFSServer(localsrv.NFSConfig{
 		Port:           port,
 		TimeoutSeconds: timeoutSeconds,
@@ -90,6 +112,9 @@ func (a *App) StartNFSServer(port int, timeoutSeconds int) (string, error) {
 // as an object store on port. Access/secret keys are accepted for client
 // compatibility but not cryptographically verified. Returns the server id.
 func (a *App) StartS3Server(rootDir string, port int, accessKey, secretKey string, timeoutSeconds int) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupLocalServices); err != nil {
+		return "", err
+	}
 	return a.localsrvManager.StartS3Server(localsrv.S3Config{
 		RootDir:        rootDir,
 		Port:           port,

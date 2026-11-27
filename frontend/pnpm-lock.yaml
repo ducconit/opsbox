@@ -111,11 +111,14 @@ importers:
         specifier: https://github.com/ys-ll/xterm.js/releases/download/v6.0.0-uniterm.1/xterm-xterm-6.0.0-uniterm.1.tgz
         version: https://github.com/ys-ll/xterm.js/releases/download/v6.0.0-uniterm.1/xterm-xterm-6.0.0-uniterm.1.tgz
       '@ys-ll/ironrdp-wasm':
-        specifier: https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.6/ys-ll-ironrdp-wasm-0.5.6.tgz
-        version: https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.6/ys-ll-ironrdp-wasm-0.5.6.tgz
+        specifier: https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.8/ys-ll-ironrdp-wasm-0.5.8.tgz
+        version: https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.8/ys-ll-ironrdp-wasm-0.5.8.tgz
       codemirror:
         specifier: ^6.0.2
         version: 6.0.2
+      cronstrue:
+        specifier: ^3.46.0
+        version: 3.51.0
       element-plus:
         specifier: ^2.5.0
         version: 2.14.8(vue@3.5.46(typescript@5.9.3))
@@ -537,6 +540,11 @@ packages:
 
   '@volar/typescript@2.4.15':
     resolution: {integrity: sha512-2aZ8i0cqPGjXb4BhkMsPYDkkuc2ZQ6yOpqwAuNwUoncELqoy5fRgOQtLR9gB0g902iS0NAkvpIzs27geVyVdPg==}
+    peerDependencies:
+      typescript: '*'
+    peerDependenciesMeta:
+      typescript:
+        optional: true
 
   '@vue/compiler-core@3.5.46':
     resolution: {integrity: sha512-yb+N8/mgBcoeqCJPVyJI/D3OphLrSMXnB3ZQUNmRLU/1fsMW4bFfdJWNi9oIj7+EA3ULKKkP7b/VCpcYQYeiuQ==}
@@ -623,9 +631,9 @@ packages:
     resolution: {integrity: sha512-S+kNTxizwlZxwz8yihJZaApUyLABV8baYjAT63WKL4wCv/GA54ZTe4x029a3n8vXOvp2yTNxMGMx3IOUENEQOQ==, tarball: https://github.com/ys-ll/xterm.js/releases/download/v6.0.0-uniterm.1/xterm-xterm-6.0.0-uniterm.1.tgz}
     version: 6.0.0-uniterm.1
 
-  '@ys-ll/ironrdp-wasm@https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.6/ys-ll-ironrdp-wasm-0.5.6.tgz':
-    resolution: {integrity: sha512-azMJ/gINH2msSt0+lGG6xorrXRiK4zTLZQDSTVPNKn5p23rPSP5eI2rx4UcEvwJumy/Ntt97h6fBcls2fBzyUA==, tarball: https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.6/ys-ll-ironrdp-wasm-0.5.6.tgz}
-    version: 0.5.6
+  '@ys-ll/ironrdp-wasm@https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.8/ys-ll-ironrdp-wasm-0.5.8.tgz':
+    resolution: {integrity: sha512-Rl7mEhLmDOsQBTUQuMlbKkrLxrpOwe46/CyGbT6mM3dWPL3v3iIx/1n3ZQSl8/mgA+LMIIIn5KXz9IFgt8uPpg==, tarball: https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.8/ys-ll-ironrdp-wasm-0.5.8.tgz}
+    version: 0.5.8
 
   alien-signals@1.0.13:
     resolution: {integrity: sha512-OGj9yyTnJEttvzhTUWuscOvtqxq5vrhF7vL9oS0xJ2mK0ItPYP1/y+vCFebfxoEyAz0++1AIwJ5CMr+Fk3nDmg==}
@@ -669,6 +677,10 @@ packages:
 
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
+
+  cronstrue@3.51.0:
+    resolution: {integrity: sha512-yWLe6YxfbDx/5OSzpocD6SyZD1nVo0aO22hUizh7eQX5xO1iDu7qY6w8+2gevRmIu1pElKbIiXrGbeoLEbKmmw==}
+    hasBin: true
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
@@ -1594,11 +1606,13 @@ snapshots:
 
   '@volar/source-map@2.4.15': {}
 
-  '@volar/typescript@2.4.15':
+  '@volar/typescript@2.4.15(typescript@5.9.3)':
     dependencies:
       '@volar/language-core': 2.4.15
       path-browserify: 1.0.1
       vscode-uri: 3.2.0
+    optionalDependencies:
+      typescript: 5.9.3
 
   '@vue/compiler-core@3.5.46':
     dependencies:
@@ -1707,7 +1721,7 @@ snapshots:
 
   '@xterm/xterm@https://github.com/ys-ll/xterm.js/releases/download/v6.0.0-uniterm.1/xterm-xterm-6.0.0-uniterm.1.tgz': {}
 
-  '@ys-ll/ironrdp-wasm@https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.6/ys-ll-ironrdp-wasm-0.5.6.tgz': {}
+  '@ys-ll/ironrdp-wasm@https://github.com/ys-ll/ironrdp-wasm/releases/download/v0.5.8/ys-ll-ironrdp-wasm-0.5.8.tgz': {}
 
   alien-signals@1.0.13: {}
 
@@ -1748,6 +1762,8 @@ snapshots:
   crc-32@1.2.2: {}
 
   crelt@1.0.7: {}
+
+  cronstrue@3.51.0: {}
 
   csstype@3.2.4: {}
 
@@ -2086,7 +2102,7 @@ snapshots:
 
   vue-tsc@2.2.12(typescript@5.9.3):
     dependencies:
-      '@volar/typescript': 2.4.15
+      '@volar/typescript': 2.4.15(typescript@5.9.3)
       '@vue/language-core': 2.2.12(typescript@5.9.3)
       typescript: 5.9.3
 

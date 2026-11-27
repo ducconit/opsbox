@@ -2,17 +2,29 @@ package localsrv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 )
+
+// isRootEscapeError reports whether err came from os.Root rejecting a symlink
+// or traversal path that escapes the served root directory.
+func isRootEscapeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "escapes from parent") || errors.Is(err, fs.ErrPermission)
+}
 
 // listen creates a net.Listener bound to addr on network, and registers a
 // goroutine that closes it when ctx is cancelled. This lets Stop cancel
@@ -42,6 +54,10 @@ func (m *Manager) StartHTTPServer(cfg HTTPConfig) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid root directory: %w", err)
 	}
+	root, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("open root directory: %w", err)
+	}
 
 	id, ctx := m.newServer()
 	m.log(ServiceHTTP, id, fmt.Sprintf("Starting HTTP server on port %d ...", cfg.Port))
@@ -49,54 +65,76 @@ func (m *Manager) StartHTTPServer(cfg HTTPConfig) (string, error) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.log(ServiceHTTP, id, fmt.Sprintf("%s %s %s", r.RemoteAddr, r.Method, r.URL.Path))
 
-		cleanPath := filepath.Clean(r.URL.Path)
-		fullPath := filepath.Join(absRoot, cleanPath)
-
-		// Prevent path traversal outside the root directory. The root itself
-		// (rel == ".") and dotfiles inside the root are allowed; only paths
-		// escaping above the root ("..") are denied.
-		rel, err := filepath.Rel(absRoot, fullPath)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
+		// Normalize the URL path with slash semantics and strip the leading
+		// slash so os.Root enforces containment in the kernel after symlink
+		// resolution rather than relying on lexical filepath.Rel checks.
+		cleaned := path.Clean("/" + r.URL.Path)
+		relPath := strings.TrimPrefix(cleaned, "/")
+		if relPath == "" {
+			relPath = "."
 		}
 
-		fi, statErr := os.Stat(fullPath)
-		if statErr == nil && fi.IsDir() {
-			if cfg.ListDir {
-				// Directory browsing enabled: list the directory. The
-				// site's index.html stays reachable under its explicit
-				// name, which is handled by the file path below.
-				renderDirHTML(w, r, absRoot, fullPath)
-				return
-			}
-			// Directory browsing disabled: serve index.html when present
-			// so a static site still works, otherwise 404.
-			indexPath := filepath.Join(fullPath, "index.html")
-			if indexFi, indexErr := os.Stat(indexPath); indexErr == nil && !indexFi.IsDir() {
-				// Redirect directory URLs to the trailing-slash form so
-				// relative links inside index.html resolve correctly.
-				if !strings.HasSuffix(r.URL.Path, "/") {
-					http.Redirect(w, r, r.URL.Path+"/", http.StatusFound)
-					return
-				}
-				http.ServeFile(w, r, indexPath)
+		f, err := root.Open(relPath)
+		if err != nil {
+			if isRootEscapeError(err) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
 			http.NotFound(w, r)
 			return
 		}
 
+		fi, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			http.NotFound(w, r)
+			return
+		}
+
+		if fi.IsDir() {
+			if cfg.ListDir {
+				defer f.Close()
+				renderDirHTML(w, r, f)
+				return
+			}
+			_ = f.Close()
+
+			// Directory browsing disabled: serve index.html inside the same
+			// os.Root so symlinked index.html files cannot escape either.
+			idxRel := "index.html"
+			if relPath != "." {
+				idxRel = path.Join(relPath, "index.html")
+			}
+			idxFile, idxErr := root.Open(idxRel)
+			if idxErr != nil {
+				if isRootEscapeError(idxErr) {
+					http.Error(w, "Forbidden", http.StatusForbidden)
+					return
+				}
+				http.NotFound(w, r)
+				return
+			}
+			defer idxFile.Close()
+			idxFi, idxStatErr := idxFile.Stat()
+			if idxStatErr != nil || idxFi.IsDir() {
+				http.NotFound(w, r)
+				return
+			}
+			// Redirect directory URLs to the trailing-slash form so
+			// relative links inside index.html resolve correctly.
+			if !strings.HasSuffix(r.URL.Path, "/") {
+				http.Redirect(w, r, cleaned+"/", http.StatusFound)
+				return
+			}
+			http.ServeContent(w, r, idxFi.Name(), idxFi.ModTime(), idxFile)
+			return
+		}
+
+		defer f.Close()
 		// Serve files directly. http.FileServer is deliberately avoided: it
 		// redirects any URL ending in "/index.html" back to the directory,
 		// which would make the explicit name unreachable when browsing is
 		// enabled. ServeContent keeps Content-Type sniffing and range support.
-		f, err := os.Open(fullPath)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer f.Close()
 		http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 	})
 
@@ -107,6 +145,7 @@ func (m *Manager) StartHTTPServer(cfg HTTPConfig) (string, error) {
 
 	ln, err := listen(ctx, "tcp", srv.Addr)
 	if err != nil {
+		_ = root.Close()
 		m.finish(id)
 		return "", fmt.Errorf("failed to listen on port %d: %w", cfg.Port, err)
 	}
@@ -118,6 +157,7 @@ func (m *Manager) StartHTTPServer(cfg HTTPConfig) (string, error) {
 	})
 
 	go func() {
+		defer root.Close()
 		defer m.finish(id)
 		m.state(ServiceHTTP, id, true)
 		m.log(ServiceHTTP, id, "HTTP server started")
@@ -134,9 +174,9 @@ func (m *Manager) StartHTTPServer(cfg HTTPConfig) (string, error) {
 }
 
 // renderDirHTML renders a friendly MobaXterm-style directory listing for the
-// directory at dirPath (rooted at absRoot) in response to the HTTP request r.
-func renderDirHTML(w http.ResponseWriter, r *http.Request, absRoot, dirPath string) {
-	entries, err := os.ReadDir(dirPath)
+// open directory file in response to the HTTP request r.
+func renderDirHTML(w http.ResponseWriter, r *http.Request, dir *os.File) {
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		http.Error(w, "Error reading directory: "+html.EscapeString(err.Error()), http.StatusInternalServerError)
 		return

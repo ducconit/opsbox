@@ -45,9 +45,9 @@ func webview2DataPath() string {
 	// %LOCALAPPDATA% unset (unexpected, but avoids a bogus relative path).
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
-		return filepath.Join(os.TempDir(), "uniTerm-"+name)
+		return filepath.Join(os.TempDir(), "OpsBox-"+name)
 	}
-	return filepath.Join(local, "uniTerm", name)
+	return filepath.Join(local, "OpsBox", name)
 }
 
 // sweepLegacyWebview2Dirs removes per-PID WebView2 Temp dirs
@@ -254,7 +254,7 @@ func main() {
 	var window *application.WebviewWindow
 
 	w3app := application.New(application.Options{
-		Name:       "uniTerm",
+		Name:       "OpsBox",
 		Server:     BuildServerOptions(), // empty unless built with -tags server
 		Assets:     application.AssetOptions{Handler: indexNoCache(application.AssetFileServerFS(assets))},
 		OnShutdown: app.shutdown,
@@ -295,16 +295,16 @@ func main() {
 			// Wails' disabled SmartScreen protection.
 			DisabledFeatures: []string{"AutofillAiWalletPrivatePasses"},
 		},
-		// Fixed program name so the window's X11 WM_CLASS stays "uniterm" —
+		// Fixed program name so the window's X11 WM_CLASS stays "opsbox" —
 		// the StartupWMClass in the .desktop file matches it under X11/XWayland.
 		// NOTE: on native Wayland this does NOT control the taskbar association:
 		// the XDG app_id comes from the GtkApplication id, which Wails derives
-		// as "org.wails." + lowercase Options.Name → "org.wails.uniterm". GNOME
+		// as "org.wails." + lowercase Options.Name → "org.wails.opsbox". GNOME
 		// matches Wayland windows to launchers by desktop-file filename, so the
-		// installed .desktop must be named org.wails.uniterm.desktop (see
+		// installed .desktop must be named org.wails.opsbox.desktop (see
 		// build/linux/Taskfile.yml generate:dotdesktop).
 		Linux: application.LinuxOptions{
-			ProgramName: "uniterm",
+			ProgramName: "opsbox",
 		},
 	})
 
@@ -343,7 +343,7 @@ func main() {
 	}
 
 	window = w3app.Window.NewWithOptions(additionalWindowOptions(application.WebviewWindowOptions{
-		Title:           "uniTerm",
+		Title:           "OpsBox",
 		Width:           winW,
 		Height:          winH,
 		X:               savedX,
@@ -357,15 +357,9 @@ func main() {
 		Frameless:        !systemTitleBar,
 		BackgroundColour: windowBackgroundColour(savedTheme),
 		EnableFileDrop:   true,
-		// Open the WebView2 inspector when the window is first shown. Wails
-		// disables browser accelerator keys on Windows (F12 / Ctrl+Shift+I
-		// never reach us), and the app's custom context menus hide the
-		// default "Inspect" entry — without this there is NO way to open
-		// DevTools, even in dev builds. Inert in production: the wails
-		// runtime only honors it when built without the `production` tag.
-		// (Deliberately NOT a window KeyBinding for F12: that would be
-		// window-global and could swallow F12 from TUI apps.)
-		OpenInspectorOnStartup: true,
+		// Keep DevTools closed on startup; dev builds expose a "DevTools" item
+		// in the app header menu that calls App.OpenDevTools() on demand.
+		OpenInspectorOnStartup: false,
 	}))
 
 	// The screen list is empty until Run() populates it (see #1335), so the
@@ -697,7 +691,7 @@ const (
 func setupTray(w3app *application.App, app *App, window *application.WebviewWindow, lang string) {
 	tray := w3app.SystemTray.New()
 	applyTrayIcon(tray)
-	tray.SetTooltip("uniTerm")
+	tray.SetTooltip("OpsBox")
 
 	app.tray = tray
 	app.trayLang = resolveTrayLanguage(lang)

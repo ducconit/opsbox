@@ -167,7 +167,7 @@ export const useAIStore = defineStore('ai', () => {
   const currentSessionId = ref<string | null>(null)
   const lastDebugInfo = ref<{ request: string; error: string } | null>(null)
   const initialized = ref(false)
-  const pendingCommand = ref<{
+  interface PendingCommand {
     messageId: string
     toolId: string
     toolName: string
@@ -178,7 +178,11 @@ export const useAIStore = defineStore('ai', () => {
     timeout?: number
     headLines?: number
     tailLines?: number
-  } | null>(null)
+    control?: 'ctrl_c' | 'ctrl_d' | 'enter'
+    sendEnter?: boolean
+    sendInput?: string
+  }
+  const pendingCommand = ref<PendingCommand | null>(null)
   const pendingQuestion = ref<{
     messageId: string
     toolId: string
@@ -249,7 +253,7 @@ export const useAIStore = defineStore('ai', () => {
     lastDebugInfo.value = null
   }
 
-  function setPendingCommand(cmd: { messageId: string; toolId: string; toolName: string; command: string; risk: string; dangerous: boolean; panel?: string; timeout?: number; headLines?: number; tailLines?: number }) {
+  function setPendingCommand(cmd: PendingCommand) {
     pendingCommand.value = cmd
   }
 

@@ -27,6 +27,7 @@ import (
 	"github.com/mattn/go-ieproxy"
 	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/mcpclient"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
 )
@@ -147,7 +148,7 @@ func (a *App) ChatCompletion(apiKey, baseURL, model string, requestJSON string, 
 	}
 
 	if userAgent == "" {
-		userAgent = "uniTerm"
+		userAgent = "OpsBox"
 	}
 
 	// Attachment guard rail: validate image blocks before anything is sent so
@@ -1569,7 +1570,7 @@ func (a *App) summarizeAttempt(ctx context.Context, client *http.Client, apiKey,
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if userAgent == "" {
-		userAgent = "uniTerm"
+		userAgent = "OpsBox"
 	}
 	req.Header.Set("User-Agent", userAgent)
 	if protocol == "anthropic" {
@@ -1912,7 +1913,7 @@ func (a *App) FetchModels(apiKey, baseURL, protocol string, proxyID string) ([]M
 	} else {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	req.Header.Set("User-Agent", "uniTerm")
+	req.Header.Set("User-Agent", "OpsBox")
 
 	// F-208: share the same transport as the LLM clients so the model
 	// list call also benefits from the keep-alive pool; the request
@@ -2027,7 +2028,11 @@ func (a *App) ImportSkillFromDir(srcDir string) (string, error) {
 	if a.skillsStore == nil {
 		return "", fmt.Errorf("skills store not initialized")
 	}
-	name, err := a.skillsStore.ImportFromDir(srcDir)
+	confined, err := a.confineServerPath(srcDir)
+	if err != nil {
+		return "", err
+	}
+	name, err := a.skillsStore.ImportFromDir(confined)
 	if err == nil {
 		a.triggerAutoSync()
 	}
@@ -2038,7 +2043,11 @@ func (a *App) ImportSkillFromZip(zipPath string) (string, error) {
 	if a.skillsStore == nil {
 		return "", fmt.Errorf("skills store not initialized")
 	}
-	name, err := a.skillsStore.ImportFromZip(zipPath)
+	confined, err := a.confineServerPath(zipPath)
+	if err != nil {
+		return "", err
+	}
+	name, err := a.skillsStore.ImportFromZip(confined)
 	if err == nil {
 		a.triggerAutoSync()
 	}
@@ -2504,6 +2513,11 @@ func (a *App) ReadLocalAttachmentFile(path string) (LocalAttachmentFile, error) 
 	if path == "" {
 		return LocalAttachmentFile{}, errAttachmentInvalid
 	}
+	confined, err := a.confineServerPath(path)
+	if err != nil {
+		return LocalAttachmentFile{}, err
+	}
+	path = confined
 	info, err := os.Stat(path)
 	if err != nil {
 		return LocalAttachmentFile{}, err
@@ -2550,6 +2564,9 @@ func (a *App) ensureMCPClient() *mcpclient.Manager {
 // StartMCPClient loads persisted external servers and connects the enabled
 // ones. Called after stores are ready (alongside StartMCP).
 func (a *App) StartMCPClient() {
+	if err := a.requireServerGroup(serverpolicy.GroupMCPClientProcess); err != nil {
+		return
+	}
 	if a.dataDir == "" {
 		return
 	}
@@ -2571,6 +2588,9 @@ func (a *App) StartMCPClient() {
 // the next ensureMCPClient picks the new config up from disk.
 func (a *App) reloadMCPClientsAfterSync() {
 	a.emit("store:mcpClients:changed", nil)
+	if err := a.requireServerGroup(serverpolicy.GroupMCPClientProcess); err != nil {
+		return
+	}
 	if a.mcpClient == nil {
 		return
 	}
@@ -2603,6 +2623,9 @@ func (a *App) UpdateMCPClient(originalName string, cfg store.MCPClientConfig) er
 }
 
 func (a *App) saveMCPClient(cfg store.MCPClientConfig, originalName string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupMCPClientProcess); err != nil {
+		return err
+	}
 	cfg.Name = strings.TrimSpace(cfg.Name)
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -2645,6 +2668,9 @@ func (a *App) saveMCPClient(cfg store.MCPClientConfig, originalName string) erro
 
 // RemoveMCPClient deletes a persisted server and closes its live connection.
 func (a *App) RemoveMCPClient(name string) error {
+	if err := a.requireServerGroup(serverpolicy.GroupMCPClientProcess); err != nil {
+		return err
+	}
 	mgr := a.ensureMCPClient()
 	all, err := a.mcpClientStore.Load()
 	if err != nil {
@@ -2669,6 +2695,9 @@ func (a *App) RemoveMCPClient(name string) error {
 // TestMCPClient dials a candidate config once, lists its tools, and closes —
 // used by the settings "test" button without persisting first.
 func (a *App) TestMCPClient(cfg store.MCPClientConfig) ([]mcpclient.DiscoveredTool, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupMCPClientProcess); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return a.ensureMCPClient().TestConnection(ctx, cfg)
@@ -2685,6 +2714,9 @@ func (a *App) ListMCPTools() ([]mcpclient.DiscoveredTool, error) {
 
 // CallMCPTool invokes an external tool by its qualified name and returns text.
 func (a *App) CallMCPTool(qualified string, args map[string]any) (string, error) {
+	if err := a.requireServerGroup(serverpolicy.GroupMCPClientProcess); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	return a.ensureMCPClient().CallTool(ctx, qualified, args)

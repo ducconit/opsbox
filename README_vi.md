@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="build/appicon.png" alt="uniTerm" width="128" height="128" />
-  <h1>uniTerm</h1>
-  <p>Terminal tất cả trong một hỗ trợ hơn 30 giao thức — SSH, RDP, SFTP, cơ sở dữ liệu, Kubernetes và nhiều hơn nữa<br>Kèm theo AI Agent tích hợp có thể tự động thực thi các chuỗi lệnh shell nhiều lượt</p>
-  <p><a href="https://uniterm.net">🌐 Trang chủ</a> &nbsp;|&nbsp; <a href="https://uniterm.net/guide/en/introduction">📖 Hướng dẫn sử dụng</a> &nbsp;|&nbsp; <a href="https://github.com/ys-ll/uniterm">💻 GitHub</a> &nbsp;|&nbsp; <a href="https://gitee.com/ys-l/uniterm">💻 Gitee</a></p>
+  <img src="branding/opsbox-og.png" alt="OpsBox — Không gian làm việc DevOps cục bộ" width="760" />
+  <h1>OpsBox</h1>
+  <p>Không gian làm việc DevOps đa nền tảng chạy cục bộ — SSH, SFTP, truy cập từ xa, đồng bộ mã hóa tự quản, AI Agent tích hợp và MCP server.<br>Phát triển &amp; duy trì bởi <a href="https://github.com/ducconit">DNT (@ducconit)</a> &nbsp;·&nbsp; Phát triển từ <a href="https://github.com/ys-ll/uniterm">ys-ll/uniterm</a> (Apache-2.0).</p>
+  <p><a href="https://github.com/ducconit">👤 DNT (@ducconit)</a> &nbsp;|&nbsp; <a href="https://github.com/ducconit/opsbox">💻 GitHub</a> &nbsp;|&nbsp; <a href="https://github.com/ducconit/opsbox/releases">📦 Releases</a> &nbsp;|&nbsp; <a href="https://github.com/ys-ll/uniterm">🙏 Dự án gốc (ys-ll/uniterm)</a></p>
 </div>
 
 <div align="center">
@@ -11,20 +11,10 @@
 
 <br>
 
-<a href="https://github.com/ys-ll/uniterm/releases/latest"><img src="https://img.shields.io/github/v/release/ys-ll/uniterm" alt="GitHub release" /></a>
-<a href="https://github.com/ys-ll/uniterm"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20Docker-blue" alt="Platform" /></a>
+<a href="https://github.com/ducconit/opsbox/releases/latest"><img src="https://img.shields.io/github/v/release/ducconit/opsbox" alt="GitHub release" /></a>
+<a href="https://github.com/ducconit/opsbox"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20Docker-blue" alt="Platform" /></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License" /></a>
-<a href="https://github.com/ys-ll/uniterm/releases"><img src="https://img.shields.io/github/downloads/ys-ll/uniterm/total" alt="GitHub downloads" /></a>
-<a href="https://github.com/ys-ll/uniterm"><img src="https://img.shields.io/github/stars/ys-ll/uniterm?style=social" alt="GitHub stars" /></a>
-<a href="https://gitee.com/ys-l/uniterm"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgitee.com%2Fapi%2Fv5%2Frepos%2Fys-l%2Funiterm&query=%24.stargazers_count&label=Stars&style=social&logo=gitee" alt="Gitee stars" /></a>
-<br>
-<a href="https://trendshift.io/repositories/109042?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-109042" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/109042" alt="ys-ll%2Funiterm | Trendshift" width="250" height="55"/></a>
-<a href="https://alternativeto.net/software/uniterm/about/?utm_source=badge&amp;utm_medium=referral" target="_blank">
-  <img src="https://alternativeto.net/static/badges/badge-compact-color.svg"
-       alt="uniTerm | AlternativeTo"
-       width="171" height="55"
-       style="width: 171px; height: 55px;" />
-</a>
+<a href="https://github.com/ducconit/opsbox"><img src="https://img.shields.io/github/stars/ducconit/opsbox?style=social" alt="GitHub stars" /></a>
 
 </div>
 
@@ -367,4 +357,4 @@ Cảm ơn những người đã đóng góp mã nguồn và cải tiến dưới
 
 ## Giấy phép
 
-Apache 2.0
+Apache 2.0 — xem [LICENSE](LICENSE) và [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Phát triển từ [ys-ll/uniterm](https://github.com/ys-ll/uniterm).

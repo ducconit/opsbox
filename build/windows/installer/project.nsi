@@ -1,8 +1,8 @@
 ﻿Unicode true
 ManifestDPIAware true
 
-!define PRODUCT_NAME "uniTerm"
-!define BINARY "uniTerm.exe"
+!define PRODUCT_NAME "OpsBox"
+!define BINARY "OpsBox.exe"
 !ifndef VERSION
   !define VERSION "dev"
 !endif
@@ -12,9 +12,9 @@ ManifestDPIAware true
 
 Name "${PRODUCT_NAME}"
 !ifdef ARG_WAILS_AMD64_BINARY
-  OutFile "..\..\bin\uniTerm-amd64-installer.exe"
+  OutFile "..\..\bin\OpsBox-amd64-installer.exe"
 !else
-  OutFile "..\..\bin\uniTerm-arm64-installer.exe"
+  OutFile "..\..\bin\OpsBox-arm64-installer.exe"
 !endif
 InstallDir "$PROGRAMFILES64\${PRODUCT_NAME}"
 RequestExecutionLevel admin
@@ -97,7 +97,7 @@ Section "Install"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "DisplayName" "${PRODUCT_NAME}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "DisplayIcon" '"$INSTDIR\${BINARY}"'
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "Publisher" "uniTerm"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "Publisher" "ducconit"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "DisplayVersion" "${VERSION}"
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "NoModify" 1
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "NoRepair" 1

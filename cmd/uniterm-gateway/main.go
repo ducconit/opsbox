@@ -77,6 +77,9 @@ type WorkerInstance struct {
 	// token is the per-worker shared secret the gateway injects on every
 	// proxied request; the worker rejects /api/web calls without it.
 	token string
+	// adminToken protects sensitive gateway-only worker admin routes
+	// (/api/web/credentials/{rekey,reset}); stripped on browser-proxied requests.
+	adminToken string
 	// hasMasterPassword records whether the process was spawned with a login
 	// password forwarded (UNITERM_MASTER_PASSWORD). A worker without one can
 	// never silently unlock its credential store — the browser would bounce
@@ -327,6 +330,8 @@ func (gw *MultiUserGateway) serveSessionProxyRelay(w http.ResponseWriter, r *htt
 			if req.Header.Get("Origin") != "" {
 				req.Header.Set("Origin", "http://"+lookup.Addr)
 			}
+			req.Header.Del("X-Uniterm-Worker-Token")
+			req.Header.Del("X-Uniterm-Admin-Token")
 		},
 		FlushInterval: -1, // flush immediately for binary RDP/VNC/SPICE frames
 	}
@@ -524,6 +529,7 @@ func (gw *MultiUserGateway) getOrSpawnWorker(username string, forwardPassword bo
 
 		targetURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 		workerToken := newTransferID()
+		adminToken := newTransferID()
 		masterPassword := gw.cachedPassword(username, forwardPassword)
 		cmd := exec.Command(gw.workerBinary)
 		cmd.Dir = userHome
@@ -538,6 +544,7 @@ func (gw *MultiUserGateway) getOrSpawnWorker(username string, forwardPassword bo
 			"WAILS_SERVER_PORT="+strconv.Itoa(port),
 			"UNITERM_TENANT_USER="+username,
 			"UNITERM_WORKER_TOKEN="+workerToken,
+			"UNITERM_WORKER_ADMIN_TOKEN="+adminToken,
 			"UNITERM_MASTER_PASSWORD="+masterPassword,
 		)
 		// The Go standard library ignores HOME/XDG_* on Windows and macOS:
@@ -564,19 +571,7 @@ func (gw *MultiUserGateway) getOrSpawnWorker(username string, forwardPassword bo
 			return nil, fmt.Errorf("start %s failed: %w", gw.workerBinary, err)
 		}
 
-		proxy := httputil.NewSingleHostReverseProxy(targetURL)
-		proxy.FlushInterval = -1 // Flush immediately for SSE, WebSocket, and streaming SFTP downloads
-		proxy.Director = func(req *http.Request) {
-			req.URL.Scheme = targetURL.Scheme
-			req.URL.Host = targetURL.Host
-			// Rewrite Host to 127.0.0.1:<port> so Wails v3 Loopback Host Check passes cleanly
-			req.Host = targetURL.Host
-			if req.Header.Get("Origin") != "" {
-				req.Header.Set("Origin", "http://"+targetURL.Host)
-			}
-			// Set (not Add) so a client-supplied header cannot smuggle past.
-			req.Header.Set("X-Uniterm-Worker-Token", workerToken)
-		}
+		proxy := newWorkerReverseProxy(targetURL, workerToken)
 
 		instance := &WorkerInstance{
 			Username:          username,
@@ -588,6 +583,7 @@ func (gw *MultiUserGateway) getOrSpawnWorker(username string, forwardPassword bo
 			done:              make(chan struct{}),
 			ready:             make(chan struct{}),
 			token:             workerToken,
+			adminToken:        adminToken,
 			hasMasterPassword: masterPassword != "",
 		}
 		gw.workers[username] = instance
@@ -799,6 +795,26 @@ func (gw *MultiUserGateway) runningWorker(username string) (*WorkerInstance, err
 	return inst, nil
 }
 
+// newWorkerReverseProxy builds the worker reverse proxy that rewrites loopback
+// headers, injects the per-worker token, and strips admin-only headers.
+func newWorkerReverseProxy(targetURL *url.URL, workerToken string) *httputil.ReverseProxy {
+	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+	proxy.FlushInterval = -1 // Flush immediately for SSE, WebSocket, and streaming SFTP downloads
+	proxy.Director = func(req *http.Request) {
+		req.URL.Scheme = targetURL.Scheme
+		req.URL.Host = targetURL.Host
+		// Rewrite Host to 127.0.0.1:<port> so Wails v3 Loopback Host Check passes cleanly
+		req.Host = targetURL.Host
+		if req.Header.Get("Origin") != "" {
+			req.Header.Set("Origin", "http://"+targetURL.Host)
+		}
+		// Set (not Add) so a client-supplied header cannot smuggle past.
+		req.Header.Set("X-Uniterm-Worker-Token", workerToken)
+		req.Header.Del("X-Uniterm-Admin-Token")
+	}
+	return proxy
+}
+
 // postToWorker issues an authenticated POST against a running worker.
 func (gw *MultiUserGateway) postToWorker(inst *WorkerInstance, path string, body []byte) (int, []byte, error) {
 	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", inst.Port, path), bytes.NewReader(body))
@@ -807,6 +823,7 @@ func (gw *MultiUserGateway) postToWorker(inst *WorkerInstance, path string, body
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Uniterm-Worker-Token", inst.token)
+	req.Header.Set("X-Uniterm-Admin-Token", inst.adminToken)
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
 	if err != nil {
 		return 0, nil, err

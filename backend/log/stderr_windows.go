@@ -60,7 +60,7 @@ func CaptureStderr() {
 
 func stderrLogPath() string {
 	p := logPath()
-	if filepath.Base(p) == "uniterm.log" && filepath.Dir(p) == "." {
+	if filepath.Base(p) == "opsbox.log" && filepath.Dir(p) == "." {
 		// Home dir unavailable; the main log falls back to the CWD file, so
 		// do the same for the panic log.
 		return "panic-stderr.log"

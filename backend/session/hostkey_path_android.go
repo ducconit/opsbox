@@ -19,5 +19,5 @@ func KnownHostsPath() (string, error) {
 	if base == "" {
 		return "", errors.New("hostkey: android storage path unavailable (bridge not attached)")
 	}
-	return filepath.Join(base, "uniTerm", "known_hosts"), nil
+	return filepath.Join(base, "OpsBox", "known_hosts"), nil
 }

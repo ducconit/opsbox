@@ -20,7 +20,7 @@ func withTempKnownHosts(t *testing.T) string {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	return filepath.Join(dir, ".uniterm", "known_hosts")
+	return filepath.Join(dir, ".opsbox", "known_hosts")
 }
 
 // generateTestHostKey generates a fresh ed25519 SSH key pair for testing

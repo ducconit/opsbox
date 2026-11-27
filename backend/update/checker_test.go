@@ -42,14 +42,14 @@ func TestShouldUpdate(t *testing.T) {
 
 func TestParseChecksums(t *testing.T) {
 	data := []byte("" +
-		"aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899  uniterm-linux-amd64-v1.9.2.tar.gz\n" +
-		"ffeeddccbbaa00112233445566778899ffeeddccbbaa00112233445566778899 *uniterm-windows-amd64-portable-v1.9.2.zip\n" +
+		"aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899  opsbox-linux-amd64-v1.9.2.tar.gz\n" +
+		"ffeeddccbbaa00112233445566778899ffeeddccbbaa00112233445566778899 *opsbox-windows-amd64-portable-v1.9.2.zip\n" +
 		"not-a-hash file.txt\n")
 	sums := parseChecksums(data)
-	if got := sums["uniterm-linux-amd64-v1.9.2.tar.gz"]; got != "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899" {
+	if got := sums["opsbox-linux-amd64-v1.9.2.tar.gz"]; got != "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899" {
 		t.Errorf("unexpected checksum: %q", got)
 	}
-	if got := sums["uniterm-windows-amd64-portable-v1.9.2.zip"]; got != "ffeeddccbbaa00112233445566778899ffeeddccbbaa00112233445566778899" {
+	if got := sums["opsbox-windows-amd64-portable-v1.9.2.zip"]; got != "ffeeddccbbaa00112233445566778899ffeeddccbbaa00112233445566778899" {
 		t.Errorf("star-prefixed name not parsed: %q", got)
 	}
 	if _, ok := sums["file.txt"]; ok {
@@ -62,13 +62,13 @@ func TestClassifyAsset(t *testing.T) {
 		name string
 		want string
 	}{
-		{"uniterm-windows-amd64-installer-v1.9.2.exe", "installer"},
-		{"uniterm-windows-arm64-portable-v1.9.2.zip", "portable"},
-		{"uniterm-darwin-arm64-v1.9.2.zip", "portable"},
-		{"uniterm-linux-amd64-v1.9.2.tar.gz", "binary-tar.gz"},
-		{"uniterm-darwin-arm64-v1.9.2.dmg", "other"},
-		{"uniterm-linux-amd64-v1.9.2.deb", "deb"},
-		{"uniterm-linux-amd64-v1.9.2.rpm", "rpm"},
+		{"opsbox-windows-amd64-installer-v1.9.2.exe", "installer"},
+		{"opsbox-windows-arm64-portable-v1.9.2.zip", "portable"},
+		{"opsbox-darwin-arm64-v1.9.2.zip", "portable"},
+		{"opsbox-linux-amd64-v1.9.2.tar.gz", "binary-tar.gz"},
+		{"opsbox-darwin-arm64-v1.9.2.dmg", "other"},
+		{"opsbox-linux-amd64-v1.9.2.deb", "deb"},
+		{"opsbox-linux-amd64-v1.9.2.rpm", "rpm"},
 	}
 	for _, c := range cases {
 		if got := classifyAsset(c.name); got != c.want {
@@ -82,16 +82,16 @@ func TestAssetMatchesPlatform(t *testing.T) {
 		os, arch, name string
 		want           bool
 	}{
-		{"darwin", "arm64", "uniterm-darwin-arm64-v1.9.2.zip", true},
-		{"darwin", "arm64", "uniterm-darwin-amd64-v1.9.2.zip", false},
-		{"linux", "amd64", "uniterm-linux-amd64-v1.9.2.tar.gz", true},
-		{"linux", "arm64", "uniterm-linux-amd64-v1.9.2.tar.gz", false},
-		{"windows", "amd64", "uniterm-windows-amd64-portable-v1.9.2.zip", true},
-		{"windows", "arm64", "uniterm-windows-amd64-portable-v1.9.2.zip", false},
-		{"freebsd", "amd64", "uniterm-linux-amd64-v1.9.2.tar.gz", false},
-		// The uniterm- prefix anchors the match; a name that merely contains
+		{"darwin", "arm64", "opsbox-darwin-arm64-v1.9.2.zip", true},
+		{"darwin", "arm64", "opsbox-darwin-amd64-v1.9.2.zip", false},
+		{"linux", "amd64", "opsbox-linux-amd64-v1.9.2.tar.gz", true},
+		{"linux", "arm64", "opsbox-linux-amd64-v1.9.2.tar.gz", false},
+		{"windows", "amd64", "opsbox-windows-amd64-portable-v1.9.2.zip", true},
+		{"windows", "arm64", "opsbox-windows-amd64-portable-v1.9.2.zip", false},
+		{"freebsd", "amd64", "opsbox-linux-amd64-v1.9.2.tar.gz", false},
+		// The opsbox- prefix anchors the match; a name that merely contains
 		// "<os>-<arch>-" must not match.
-		{"windows", "amd64", "other-uniterm-windows-amd64-portable-v1.9.2.zip", false},
+		{"windows", "amd64", "other-opsbox-windows-amd64-portable-v1.9.2.zip", false},
 		{"windows", "amd64", "checksums.txt", false},
 	}
 	for _, c := range cases {
@@ -104,23 +104,23 @@ func TestAssetMatchesPlatform(t *testing.T) {
 func TestCandidatesForOrdering(t *testing.T) {
 	rels := map[string]*release{
 		"github": {Assets: []releaseAsset{
-			{Name: "uniterm-windows-amd64-portable-v1.9.2.zip", BrowserDownloadURL: "https://github.com/portable.zip"},
-			{Name: "uniterm-windows-amd64-installer-v1.9.2.exe", BrowserDownloadURL: "https://github.com/installer.exe"},
-			{Name: "uniterm-darwin-amd64-v1.9.2.dmg", BrowserDownloadURL: "https://github.com/x.dmg"},
+			{Name: "opsbox-windows-amd64-portable-v1.9.2.zip", BrowserDownloadURL: "https://github.com/portable.zip"},
+			{Name: "opsbox-windows-amd64-installer-v1.9.2.exe", BrowserDownloadURL: "https://github.com/installer.exe"},
+			{Name: "opsbox-darwin-amd64-v1.9.2.dmg", BrowserDownloadURL: "https://github.com/x.dmg"},
 		}},
 		"gitee": {Assets: []releaseAsset{
-			{Name: "uniterm-windows-amd64-portable-v1.9.2.zip", BrowserDownloadURL: "https://gitee.com/portable.zip"},
-			{Name: "uniterm-windows-amd64-installer-v1.9.2.exe", BrowserDownloadURL: "https://gitee.com/installer.exe"},
+			{Name: "opsbox-windows-amd64-portable-v1.9.2.zip", BrowserDownloadURL: "https://gitee.com/portable.zip"},
+			{Name: "opsbox-windows-amd64-installer-v1.9.2.exe", BrowserDownloadURL: "https://gitee.com/installer.exe"},
 		}},
 	}
-	sums := map[string]string{"uniterm-windows-amd64-installer-v1.9.2.exe": "hash1"}
+	sums := map[string]string{"opsbox-windows-amd64-installer-v1.9.2.exe": "hash1"}
 
 	// Installer channel: installer kind first, primary source (github) first.
 	got := candidatesFor("windows", "amd64", ChannelInstaller, "github", rels, sums)
 	if len(got) != 4 {
 		t.Fatalf("want 4 candidates, got %d: %+v", len(got), got)
 	}
-	if got[0].Name != "uniterm-windows-amd64-installer-v1.9.2.exe" || got[0].Source != "github" {
+	if got[0].Name != "opsbox-windows-amd64-installer-v1.9.2.exe" || got[0].Source != "github" {
 		t.Errorf("first candidate should be github installer, got %+v", got[0])
 	}
 	if got[0].SHA256 != "hash1" {
@@ -144,28 +144,28 @@ func TestCandidatesForOrdering(t *testing.T) {
 	}
 	// darwin: the .zip is the update payload (dmg is "other").
 	rels["github"].Assets = append(rels["github"].Assets,
-		releaseAsset{Name: "uniterm-darwin-amd64-v1.9.2.zip", BrowserDownloadURL: "https://github.com/darwin.zip"})
+		releaseAsset{Name: "opsbox-darwin-amd64-v1.9.2.zip", BrowserDownloadURL: "https://github.com/darwin.zip"})
 	got = candidatesFor("darwin", "amd64", ChannelPortable, "github", rels, sums)
-	if len(got) != 1 || got[0].Name != "uniterm-darwin-amd64-v1.9.2.zip" {
+	if len(got) != 1 || got[0].Name != "opsbox-darwin-amd64-v1.9.2.zip" {
 		t.Errorf("darwin portable should match only the .zip asset, got %+v", got)
 	}
 	// linux portable: the bare-binary tar.gz is the update payload.
 	rels["github"].Assets = append(rels["github"].Assets,
-		releaseAsset{Name: "uniterm-linux-amd64-v1.9.2.tar.gz", BrowserDownloadURL: "https://github.com/linux.tar.gz"},
-		releaseAsset{Name: "uniterm-linux-amd64-v1.9.2.deb", BrowserDownloadURL: "https://github.com/linux.deb"})
+		releaseAsset{Name: "opsbox-linux-amd64-v1.9.2.tar.gz", BrowserDownloadURL: "https://github.com/linux.tar.gz"},
+		releaseAsset{Name: "opsbox-linux-amd64-v1.9.2.deb", BrowserDownloadURL: "https://github.com/linux.deb"})
 	got = candidatesFor("linux", "amd64", ChannelPortable, "github", rels, sums)
-	if len(got) != 1 || got[0].Name != "uniterm-linux-amd64-v1.9.2.tar.gz" {
+	if len(got) != 1 || got[0].Name != "opsbox-linux-amd64-v1.9.2.tar.gz" {
 		t.Errorf("linux portable should match only the .tar.gz asset, got %+v", got)
 	}
 	// linux deb/rpm installs: only the matching package is offered.
 	rels["github"].Assets = append(rels["github"].Assets,
-		releaseAsset{Name: "uniterm-linux-amd64-v1.9.2.rpm", BrowserDownloadURL: "https://github.com/linux.rpm"})
+		releaseAsset{Name: "opsbox-linux-amd64-v1.9.2.rpm", BrowserDownloadURL: "https://github.com/linux.rpm"})
 	got = candidatesFor("linux", "amd64", ChannelDeb, "github", rels, sums)
-	if len(got) != 1 || got[0].Name != "uniterm-linux-amd64-v1.9.2.deb" {
+	if len(got) != 1 || got[0].Name != "opsbox-linux-amd64-v1.9.2.deb" {
 		t.Errorf("linux deb channel should match only the .deb asset, got %+v", got)
 	}
 	got = candidatesFor("linux", "amd64", ChannelRPM, "github", rels, sums)
-	if len(got) != 1 || got[0].Name != "uniterm-linux-amd64-v1.9.2.rpm" {
+	if len(got) != 1 || got[0].Name != "opsbox-linux-amd64-v1.9.2.rpm" {
 		t.Errorf("linux rpm channel should match only the .rpm asset, got %+v", got)
 	}
 }
