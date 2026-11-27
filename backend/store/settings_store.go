@@ -509,12 +509,13 @@ func defaultAISettings() AISettings {
 		MaxTurns: intPtr(defaultMaxTurns),
 		Models: []AIModelConfig{
 			{
-				ID:       "model-default",
-				Name:     "Default",
-				APIKey:   "",
-				BaseURL:  "https://api.openai.com/v1",
-				Model:    "gpt-4o",
-				Protocol: "anthropic",
+				ID:        "model-default",
+				Name:      "OpenCode Zen",
+				APIKey:    "",
+				BaseURL:   "https://opencode.ai/zen/v1",
+				Model:     "big-pickle",
+				Protocol:  "openai",
+				UserAgent: "opencode",
 			},
 		},
 	}

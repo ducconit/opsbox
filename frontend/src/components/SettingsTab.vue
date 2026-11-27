@@ -3103,12 +3103,12 @@ const testError = ref('')
 const editingModel = ref<AIModelConfig | null>(null)
 const modelForm = reactive({
   id: '',
-  name: '',
-  baseURL: '',
-  model: '',
+  name: 'OpenCode Zen',
+  baseURL: 'https://opencode.ai/zen/v1',
+  model: 'big-pickle',
   apiKey: '',
-  protocol: 'anthropic' as 'anthropic' | 'openai' | 'responses',
-  userAgent: 'uniTerm' as string,
+  protocol: 'openai' as 'anthropic' | 'openai' | 'responses',
+  userAgent: 'opencode' as string,
   proxyId: '' as string,
   sessionHeader: '' as string,
 })
@@ -3126,6 +3126,8 @@ interface ProviderEndpoint {
   label?: string
   protocol: 'anthropic' | 'openai' | 'responses'
   baseURL: string
+  defaultModel?: string
+  userAgent?: string
 }
 
 interface ProviderPreset {
@@ -3137,6 +3139,13 @@ interface ProviderPreset {
 const EP_PAYG = 'settings.endpointPayAsYouGo'
 
 const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
+  opencode: {
+    name: 'OpenCode',
+    endpoints: [
+      { label: 'Zen', protocol: 'openai', baseURL: 'https://opencode.ai/zen/v1', defaultModel: 'big-pickle', userAgent: 'opencode' },
+      { label: 'Go', protocol: 'openai', baseURL: 'https://opencode.ai/zen/go/v1', userAgent: 'opencode' },
+    ],
+  },
   openai: {
     name: 'OpenAI',
     endpoints: [{ labelKey: EP_PAYG, protocol: 'openai', baseURL: 'https://api.openai.com/v1' }],
@@ -3253,7 +3262,7 @@ const PROVIDER_GROUPS: { key: string; nameKey: string; providers: string[] }[] =
   {
     key: 'model',
     nameKey: 'settings.providerGroupModels',
-    providers: ['openai', 'anthropic', 'google', 'xai', 'mistral', 'deepseek', 'zhipu', 'moonshot', 'minimax', 'mimo', 'longcat', 'alibaba', 'volcengine', 'byteplus', 'tencent', 'baidu'],
+    providers: ['opencode', 'openai', 'anthropic', 'google', 'xai', 'mistral', 'deepseek', 'zhipu', 'moonshot', 'minimax', 'mimo', 'longcat', 'alibaba', 'volcengine', 'byteplus', 'tencent', 'baidu'],
   },
   {
     key: 'local',
@@ -3298,7 +3307,10 @@ function onProviderSelect(index: string) {
   modelForm.name = provider.name
   modelForm.protocol = endpoint.protocol
   modelForm.baseURL = endpoint.baseURL
-  modelForm.model = ''
+  modelForm.model = endpoint.defaultModel ?? ''
+  if (endpoint.userAgent) {
+    modelForm.userAgent = endpoint.userAgent
+  }
   // Clear any stale fetched model suggestions so "Fetch models" starts fresh.
   modelSuggestions.value = []
 }
@@ -3306,7 +3318,7 @@ function onProviderSelect(index: string) {
 function openNewModelForm() {
   editingModel.value = null
   resetModelForm()
-  selectedProvider.value = 'custom'
+  selectedProvider.value = 'opencode:0'
   testResult.value = null
   testError.value = ''
   showModelForm.value = true
@@ -3371,12 +3383,12 @@ function saveModel() {
 
 function resetModelForm() {
   modelForm.id = ''
-  modelForm.name = ''
-  modelForm.baseURL = ''
-  modelForm.model = ''
+  modelForm.name = 'OpenCode Zen'
+  modelForm.baseURL = 'https://opencode.ai/zen/v1'
+  modelForm.model = 'big-pickle'
   modelForm.apiKey = ''
-  modelForm.protocol = 'anthropic'
-  modelForm.userAgent = 'uniTerm'
+  modelForm.protocol = 'openai'
+  modelForm.userAgent = 'opencode'
   modelForm.proxyId = ''
   modelForm.sessionHeader = ''
   modelSuggestions.value = []

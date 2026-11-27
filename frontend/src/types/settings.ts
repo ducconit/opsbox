@@ -560,11 +560,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
     models: [
       {
         id: 'model-default',
-        name: 'Default',
+        name: 'OpenCode Zen',
         apiKey: '',
-        baseURL: 'https://api.openai.com/v1',
-        model: 'gpt-4o',
-        protocol: 'anthropic' as const
+        baseURL: 'https://opencode.ai/zen/v1',
+        model: 'big-pickle',
+        protocol: 'openai' as const,
+        userAgent: 'opencode',
       }
     ],
   },

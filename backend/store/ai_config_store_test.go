@@ -63,7 +63,7 @@ func TestAIConfigStore_MigrateFromSettings(t *testing.T) {
 		t.Fatalf("second migrate: %v", err)
 	}
 	cfg2, _ := acs.Load()
-	if cfg2.Models[0].Name != "Default" {
+	if cfg2.Models[0].Name != defaultSettings().AI.Models[0].Name {
 		t.Fatalf("second migration overwrote ai.json: %+v", cfg2.Models[0])
 	}
 }
