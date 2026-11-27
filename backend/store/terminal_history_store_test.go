@@ -22,9 +22,9 @@ func TestTerminalHistoryDebounceCoalesces(t *testing.T) {
 		t.Fatalf("Save 3: %v", err)
 	}
 
-	// Before debounce window, the file must not exist yet.
-	if _, err := os.Stat(s.filePath()); !os.IsNotExist(err) {
-		t.Fatalf("file should not exist before debounce window, got err=%v", err)
+	// Before debounce window, the database must not exist yet.
+	if _, err := os.Stat(dbPathFor(dir)); !os.IsNotExist(err) {
+		t.Fatalf("opsbox.db should not exist before debounce window, got err=%v", err)
 	}
 
 	if err := s.Flush(); err != nil {
@@ -73,8 +73,11 @@ func TestTerminalHistoryCloseFlushesPending(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, terminalHistoryFileName)); err != nil {
-		t.Fatalf("file should exist after Close, got err=%v", err)
+	if _, err := os.Stat(dbPathFor(dir)); err != nil {
+		t.Fatalf("opsbox.db should exist after Close, got err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, terminalHistoryFileName)); !os.IsNotExist(err) {
+		t.Fatalf("legacy file should not be created, got err=%v", err)
 	}
 	entries, err := s.Load()
 	if err != nil {
@@ -94,8 +97,8 @@ func TestTerminalHistorySaveAfterCloseNoop(t *testing.T) {
 	if err := s.Save([]HistoryEntry{{ID: "1", Command: "noop"}}); err != nil {
 		t.Fatalf("Save after Close should not error, got %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, terminalHistoryFileName)); !os.IsNotExist(err) {
-		t.Fatalf("Save after Close must not write file, got err=%v", err)
+	if _, err := os.Stat(dbPathFor(dir)); !os.IsNotExist(err) {
+		t.Fatalf("Save after Close must not create opsbox.db, got err=%v", err)
 	}
 }
 

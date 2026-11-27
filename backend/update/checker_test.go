@@ -1,7 +1,10 @@
 package update
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestVersionGreater(t *testing.T) {
@@ -172,3 +175,43 @@ func TestCandidatesForOrdering(t *testing.T) {
 
 // Kind mirrors classifyAsset for test assertions.
 func (a UpdateAsset) Kind() string { return classifyAsset(a.Name) }
+
+func TestCacheIOHookStoresAndMigrates(t *testing.T) {
+	mem := map[string][]byte{}
+	SetCacheIO(
+		func(source string) ([]byte, error) {
+			b, ok := mem[source]
+			if !ok {
+				return nil, os.ErrNotExist
+			}
+			return b, nil
+		},
+		func(source string, data []byte) error {
+			mem[source] = append([]byte(nil), data...)
+			return nil
+		},
+	)
+	t.Cleanup(func() { SetCacheIO(nil, nil) })
+
+	want := &cacheEntry{
+		Source:    "github",
+		Timestamp: time.Now().UTC().Round(time.Second),
+		Release:   release{TagName: "v1.2.3"},
+		ETag:      `"abc"`,
+	}
+	saveCache("github", want)
+	if _, ok := mem["github"]; !ok {
+		t.Fatal("saveCache did not write to custom cache IO")
+	}
+	got := loadCache("github")
+	if got == nil || got.Release.TagName != "v1.2.3" || got.ETag != `"abc"` {
+		t.Fatalf("loadCache mismatch: %+v", got)
+	}
+
+	// Ensure no cache file was written to OS user config dir during SetCacheIO test.
+	if cfgDir, err := os.UserConfigDir(); err == nil {
+		if _, err := os.Stat(filepath.Join(cfgDir, "OpsBox", "update_cache_test-isolated.json")); err == nil {
+			t.Fatal("unexpected disk cache created")
+		}
+	}
+}

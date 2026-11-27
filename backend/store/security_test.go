@@ -152,9 +152,8 @@ func TestConnectionStore_SaveRefusesPlaintextWithoutKeychain(t *testing.T) {
 		t.Fatalf("Save without passwordStore should return an error, got nil")
 	}
 
-	// The connections.json must not exist on disk — fail closed.
-	connPath := filepath.Join(dir, storeFileName)
-	if _, statErr := os.Stat(connPath); statErr == nil {
+	// The connections.json blob must not exist — fail closed.
+	if exists, statErr := BlobExists(dir, storeFileName); statErr == nil && exists {
 		t.Fatalf("connections.json was written despite keychain refusal — plaintext password leak")
 	}
 }
@@ -175,9 +174,9 @@ func TestConnectionStore_SaveStripsPasswordWhenKeychainWired(t *testing.T) {
 	if err := s.Save(data); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, err := ReadRawBlob(dir, storeFileName)
 	if err != nil {
-		t.Fatalf("read on-disk: %v", err)
+		t.Fatalf("read stored blob: %v", err)
 	}
 	if got := string(raw); contains(got, "s3cret") {
 		t.Fatalf("plaintext password leaked to connections.json: %s", got)

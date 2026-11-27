@@ -2,8 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -84,8 +82,8 @@ func TestAIConfigStore_RoundTripEncryption(t *testing.T) {
 		t.Fatalf("save: %v", err)
 	}
 
-	// Raw file must not contain the plaintext key.
-	raw, err := os.ReadFile(filepath.Join(dir, "ai.json"))
+	// Raw stored blob must not contain the plaintext key.
+	raw, err := ReadRawBlob(dir, aiConfigFileName)
 	if err != nil {
 		t.Fatalf("read raw: %v", err)
 	}

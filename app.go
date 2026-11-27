@@ -486,6 +486,16 @@ func (a *App) initStores(dataDir string, upgrade bool) {
 	// Resolve saved tunnel credentials only after the credential store is ready.
 	go a.autoStartTunnels()
 
+	// Route update check caches through opsbox.db inside dataDir.
+	update.SetCacheIO(
+		func(source string) ([]byte, error) {
+			return store.ReadRawBlob(dataDir, "update_cache_"+source+".json")
+		},
+		func(source string, data []byte) error {
+			return store.WriteRawBlob(dataDir, "update_cache_"+source+".json", data)
+		},
+	)
+
 	// Sync service: sync metadata (sync-config.json + local repo clone) lives
 	// in the system user-config dir; the config files it encrypts/decrypts are
 	// read from dataDir.
@@ -511,6 +521,9 @@ func (a *App) initStores(dataDir string, upgrade bool) {
 		// so the concrete stores are assembled here — the only place that
 		// imports both packages.
 		syncSvc.SetStores(a.syncableStores())
+		syncSvc.SetLocalModTimeFunc(func(files []string) time.Time {
+			return store.LatestBlobModTime(dataDir, files)
+		})
 		// Auto-sync on startup if enabled
 		if syncSvc.IsAutoSyncEnabled() {
 			go func() {
@@ -584,6 +597,9 @@ type secretRekeyer interface {
 // normal path.
 func (a *App) initCredentials(dataDir string, upgrade bool) {
 	cred := credentials.New(dataDir, credentialKeychain())
+	cred.SetBlobReader(func(name string) ([]byte, error) {
+		return store.ReadRawBlob(dataDir, name)
+	})
 	// The reset/setup ciphertext guards scan the data dir; the declaring
 	// manifest lives in the store package. Wired for both builds: server
 	// stores need the same reset/setup guard coverage as desktop.
@@ -1035,6 +1051,10 @@ func (a *App) shutdown() {
 	if a.terminalHistoryStore != nil {
 		_ = a.terminalHistoryStore.Close()
 	}
+	if a.recentStore != nil {
+		_ = a.recentStore.Close()
+	}
+	store.CloseAllDBs()
 	os.RemoveAll(a.webviewDataPath)
 }
 
@@ -2801,6 +2821,15 @@ func (a *App) SetDataDir(kind, customDir string, migrate bool) error {
 
 	// Change directory (runtime).
 	if migrate {
+		if a.terminalHistoryStore != nil {
+			_ = a.terminalHistoryStore.Flush()
+		}
+		if a.recentStore != nil {
+			_ = a.recentStore.Flush()
+		}
+		if err := store.CloseDB(a.dataDir); err != nil {
+			return err
+		}
 		if err := copyDir(a.dataDir, target); err != nil {
 			return err
 		}
@@ -2814,7 +2843,13 @@ func (a *App) SetDataDir(kind, customDir string, migrate bool) error {
 		if cs := a.credentialStore; cs != nil {
 			st := cs.Status()
 			if st.Mode == credentials.ModeKeychain && st.Unlocked {
-				if err := credentials.New(target, credentialKeychain()).Rekey(credentials.ModeKeychain, nil, cs.Key()); err != nil {
+				probe := credentials.New(target, credentialKeychain())
+				probe.SetBlobReader(func(name string) ([]byte, error) {
+					return store.ReadRawBlob(target, name)
+				})
+				err := probe.Rekey(credentials.ModeKeychain, nil, cs.Key())
+				_ = store.CloseDB(target)
+				if err != nil {
 					return err
 				}
 			}
@@ -3259,7 +3294,8 @@ func skipMigrate(rel string) bool {
 		}
 	}
 	switch parts[0] {
-	case "sync-repo", "sync-repo.git", "sync-config.json", "bootstrap.json":
+	case "sync-repo", "sync-repo.git", "sync-config.json", "bootstrap.json",
+		store.DBFileName + "-wal", store.DBFileName + "-shm":
 		return true
 	}
 	return false
@@ -3271,6 +3307,10 @@ func dirUnlockable(target string) bool {
 		return true // no meta → new/empty dir is fine
 	}
 	probe := credentials.New(target, credentialKeychain())
+	probe.SetBlobReader(func(name string) ([]byte, error) {
+		return store.ReadRawBlob(target, name)
+	})
+	defer func() { _ = store.CloseDB(target) }()
 	if err := probe.AutoUnlock(); err != nil {
 		return false
 	}

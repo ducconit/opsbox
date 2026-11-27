@@ -94,7 +94,7 @@ func (s *CommandsStore) invalidateListCache() {
 // ---- 偏好读写（commands.json）----
 
 func (s *CommandsStore) loadPrefs() (commandPrefsData, error) {
-	out, _, hash, existed, err := loadEncryptedFile[commandPrefsData](commandPrefsFile, s.prefsPath(), nil)
+	out, _, hash, existed, err := loadEncryptedBlobBase(s.configDir, commandPrefsFile, s.prefsPath(), commandPrefsData{}, nil)
 	if !existed {
 		return commandPrefsData{Version: 1, Prefs: []commandPref{}}, nil
 	}
@@ -116,8 +116,8 @@ func (s *CommandsStore) savePrefs(data commandPrefsData) error {
 	}
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	// Shared Save envelope (filestore.go): hash-skip, encrypt, atomic write.
-	h, err := saveEncryptedFile(commandPrefsFile, s.prefsPath(), &data, nil, s.lastSavedHash)
+	// Shared Save envelope (filestore.go): hash-skip, encrypt, SQLite write.
+	h, err := saveEncryptedBlob(s.configDir, commandPrefsFile, s.prefsPath(), &data, nil, s.lastSavedHash)
 	s.lastSavedHash = h
 	return err
 }
@@ -445,7 +445,11 @@ func (s *CommandsStore) ExportPlain() ([]byte, error) {
 		return nil, err
 	}
 	if len(metas) == 0 {
-		if _, err := os.Stat(s.prefsPath()); os.IsNotExist(err) {
+		exists, err := blobExistsAt(s.configDir, commandPrefsFile, s.prefsPath())
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
 			return nil, fmt.Errorf("%s: %w", commandPrefsFile, fs.ErrNotExist)
 		}
 	}

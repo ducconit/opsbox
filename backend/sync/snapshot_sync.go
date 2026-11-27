@@ -91,7 +91,7 @@ func (s *SyncService) syncSnapshot(b SnapshotBackend) (*SyncResult, error) {
 	}
 
 	switch {
-	case last == "" && isConfigDirEmpty(files, s.dataDir):
+	case last == "" && s.isLocalEmpty(files):
 		// First device joining with no local data → adopt remote.
 		return s.pullSnapshot(files, stagingDir, encKey, remoteHash)
 
@@ -120,7 +120,7 @@ func (s *SyncService) syncSnapshot(b SnapshotBackend) (*SyncResult, error) {
 		return &SyncResult{
 			Direction: SyncConflict,
 			Conflict: &ConflictInfo{
-				LocalTime:  getConfigModTime(s.dataDir),
+				LocalTime:  s.localConfigModTime(files),
 				RemoteTime: manifest.UpdatedAt,
 			},
 		}, nil
@@ -275,7 +275,7 @@ func (s *SyncService) pushSnapshot(b SnapshotBackend, files []string, encKey []b
 		return &SyncResult{
 			Direction: SyncConflict,
 			Conflict: &ConflictInfo{
-				LocalTime:  getConfigModTime(s.dataDir),
+				LocalTime:  s.localConfigModTime(files),
 				RemoteTime: head.UpdatedAt,
 			},
 		}, nil

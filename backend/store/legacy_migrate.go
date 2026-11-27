@@ -3,8 +3,6 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/ys-ll/uniterm/backend/session"
 )
@@ -30,8 +28,7 @@ func MigrateLegacyKeychainToInPlace(configDir string, legacy LegacyPasswordSourc
 	count := 0
 
 	// connections.json
-	connPath := filepath.Join(configDir, storeFileName)
-	if data, err := os.ReadFile(connPath); err == nil {
+	if data, err := ReadRawBlob(configDir, storeFileName); err == nil {
 		var d session.ConnectionStoreData
 		if err := json.Unmarshal(data, &d); err != nil {
 			// Previously swallowed — surface it so a malformed file doesn't
@@ -57,7 +54,11 @@ func MigrateLegacyKeychainToInPlace(configDir string, legacy LegacyPasswordSourc
 			}
 		}
 		if changed {
-			if err := writeJSONFile(connPath, d); err != nil {
+			out, err := json.MarshalIndent(d, "", "  ")
+			if err != nil {
+				return count, err
+			}
+			if err := WriteRawBlob(configDir, storeFileName, out); err != nil {
 				return count, err
 			}
 			// Move semantics: the encrypted copies are on disk, so the legacy
@@ -72,8 +73,7 @@ func MigrateLegacyKeychainToInPlace(configDir string, legacy LegacyPasswordSourc
 	}
 
 	// settings.json
-	setPath := filepath.Join(configDir, settingsFileName)
-	if data, err := os.ReadFile(setPath); err == nil {
+	if data, err := ReadRawBlob(configDir, settingsFileName); err == nil {
 		var s AppSettings
 		if err := json.Unmarshal(data, &s); err != nil {
 			return count, fmt.Errorf("parse settings for migration: %w", err)
@@ -95,7 +95,11 @@ func MigrateLegacyKeychainToInPlace(configDir string, legacy LegacyPasswordSourc
 			}
 		}
 		if changed {
-			if err := writeJSONFile(setPath, s); err != nil {
+			out, err := json.MarshalIndent(s, "", "  ")
+			if err != nil {
+				return count, err
+			}
+			if err := WriteRawBlob(configDir, settingsFileName, out); err != nil {
 				return count, err
 			}
 		}

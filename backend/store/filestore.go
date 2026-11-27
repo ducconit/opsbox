@@ -73,8 +73,7 @@ var SecretFiles = []SecretFile{
 // business on next load); non-secret fields are preserved byte-for-value.
 func ClearAllSecretFields(dataDir string) {
 	for _, sf := range SecretFiles {
-		path := filepath.Join(dataDir, sf.File)
-		data, err := os.ReadFile(path)
+		data, err := ReadRawBlob(dataDir, sf.File)
 		if err != nil {
 			continue
 		}
@@ -89,7 +88,7 @@ func ClearAllSecretFields(dataDir string) {
 		if err != nil {
 			continue
 		}
-		_ = os.WriteFile(path, out, 0600)
+		_ = WriteRawBlob(dataDir, sf.File, out)
 	}
 }
 
@@ -383,6 +382,10 @@ const forceWrite = ""
 //	s.lastSavedHash = h
 //	return err
 func saveEncryptedFile[T any](file, path string, data *T, ps PasswordStore, lastSavedHash string) (string, error) {
+	return saveEncryptedBlob(filepath.Dir(path), file, path, data, ps, lastSavedHash)
+}
+
+func saveEncryptedBlob[T any](dir, file, legacyPath string, data *T, ps PasswordStore, lastSavedHash string) (string, error) {
 	h, err := jsonHash(*data)
 	if err != nil {
 		return lastSavedHash, err
@@ -393,7 +396,11 @@ func saveEncryptedFile[T any](file, path string, data *T, ps PasswordStore, last
 	if err := EncryptSecretFields(file, data, ps); err != nil {
 		return lastSavedHash, err
 	}
-	if err := writeJSONFile(path, *data); err != nil {
+	encoded, err := json.MarshalIndent(*data, "", "  ")
+	if err != nil {
+		return lastSavedHash, err
+	}
+	if err := writeRawBlobAt(dir, file, legacyPath, encoded); err != nil {
 		return lastSavedHash, err
 	}
 	return h, nil
@@ -441,8 +448,12 @@ func loadEncryptedFile[T any](file, path string, ps PasswordStore) (T, DecryptRe
 // of Go zero values. Pass the store's defaults (e.g. defaultLocalState()) to
 // keep older configs well-formed.
 func loadEncryptedFileBase[T any](file, path string, base T, ps PasswordStore) (T, DecryptResult, string, bool, error) {
+	return loadEncryptedBlobBase(filepath.Dir(path), file, path, base, ps)
+}
+
+func loadEncryptedBlobBase[T any](dir, blobName, legacyPath string, base T, ps PasswordStore) (T, DecryptResult, string, bool, error) {
 	var zero T
-	raw, err := os.ReadFile(path)
+	raw, fromDB, err := readConfigBlobAt(dir, blobName, legacyPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return zero, DecryptResult{}, "", false, nil
@@ -451,12 +462,21 @@ func loadEncryptedFileBase[T any](file, path string, base T, ps PasswordStore) (
 	}
 	out := base
 	if err := json.Unmarshal(raw, &out); err != nil {
-		quarantineCorrupt(path)
+		if !fromDB && legacyPath != "" {
+			quarantineCorrupt(legacyPath)
+		} else {
+			quarantineDBBlob(dir, blobName, raw)
+		}
 		// existed=true: the file was there, the caller's !existed branch
 		// (missing file) must not swallow the quarantine error.
 		return zero, DecryptResult{}, "", true, fmt.Errorf("%w: %v", errUnparseableConfig, err)
 	}
-	res, err := DecryptSecretFields(file, &out, ps)
+	if !fromDB {
+		if merr := writeRawBlobAt(dir, blobName, legacyPath, raw); merr != nil {
+			return zero, DecryptResult{}, "", true, merr
+		}
+	}
+	res, err := DecryptSecretFields(blobName, &out, ps)
 	if err != nil {
 		return out, res, "", true, err
 	}
@@ -560,11 +580,12 @@ func quarantineCorrupt(path string) string {
 // data comes through the store's own Load (all semantics applied) and is
 // marshalled in the canonical on-disk form.
 func exportPlainStore[T any](blob, path string, load func() (T, error)) ([]byte, error) {
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%s: %w", blob, fs.ErrNotExist)
-		}
+	exists, err := BlobExists(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
 		return nil, err
+	}
+	if !exists {
+		return nil, fmt.Errorf("%s: %w", blob, fs.ErrNotExist)
 	}
 	data, err := load()
 	if err != nil {

@@ -230,7 +230,7 @@ func pathExists(path string) bool {
 }
 
 func hasConfigFiles(dir string) bool {
-	for _, name := range []string{"connections.json", "settings.json"} {
+	for _, name := range []string{DBFileName, "connections.json", "settings.json"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return true
 		}

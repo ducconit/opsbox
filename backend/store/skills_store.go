@@ -180,7 +180,7 @@ func parseFrontmatter(content string) (fm skillFrontmatter, body string) {
 // ---- 偏好读写（prefs.json，源于用户偏好）----
 
 func (s *SkillsStore) loadPrefs() (skillPrefsData, error) {
-	out, _, hash, existed, err := loadEncryptedFile[skillPrefsData](skillPrefsFile, s.prefsPath(), nil)
+	out, _, hash, existed, err := loadEncryptedBlobBase(s.configDir, skillPrefsFile, s.prefsPath(), skillPrefsData{}, nil)
 	if !existed {
 		return skillPrefsData{Version: 1, Prefs: []skillPref{}}, nil
 	}
@@ -202,8 +202,8 @@ func (s *SkillsStore) savePrefs(data skillPrefsData) error {
 	}
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	// Shared Save envelope (filestore.go): hash-skip, encrypt, atomic write.
-	h, err := saveEncryptedFile(skillPrefsFile, s.prefsPath(), &data, nil, s.lastSavedHash)
+	// Shared Save envelope (filestore.go): hash-skip, encrypt, SQLite write.
+	h, err := saveEncryptedBlob(s.configDir, skillPrefsFile, s.prefsPath(), &data, nil, s.lastSavedHash)
 	s.lastSavedHash = h
 	return err
 }
@@ -439,7 +439,11 @@ func (s *SkillsStore) ExportPlain() ([]byte, error) {
 		return nil, err
 	}
 	if len(metas) == 0 {
-		if _, err := os.Stat(s.prefsPath()); os.IsNotExist(err) {
+		exists, err := blobExistsAt(s.configDir, skillPrefsFile, s.prefsPath())
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
 			return nil, fmt.Errorf("%s: %w", skillPrefsFile, fs.ErrNotExist)
 		}
 	}

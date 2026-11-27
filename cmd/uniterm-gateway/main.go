@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 
 	"encoding/base64"
 	"encoding/hex"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"io"
 	"log"
+	_ "modernc.org/sqlite"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -93,6 +95,7 @@ type WorkerInstance struct {
 type MultiUserGateway struct {
 	dataRoot          string
 	usersFile         string
+	usersDB           *sql.DB
 	workerBinary      string
 	jwtSecret         []byte
 	workerIdleTimeout time.Duration
@@ -155,6 +158,7 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
 	gw.StopAllWorkers()
+	_ = gw.Close()
 }
 
 // NewMultiUserGateway initializes the gateway, loads or bootstraps user accounts, and prepares directories.
@@ -174,9 +178,15 @@ func NewMultiUserGateway(dataRoot, workerBinary string, idleTimeout time.Duratio
 		return nil, err
 	}
 
+	usersDB, err := openGatewayDB(filepath.Join(gatewayDir, "gateway.db"))
+	if err != nil {
+		return nil, err
+	}
+
 	gw := &MultiUserGateway{
 		dataRoot:          dataRoot,
 		usersFile:         filepath.Join(gatewayDir, "users.json"),
+		usersDB:           usersDB,
 		workerBinary:      workerBinary,
 		jwtSecret:         secret,
 		workerIdleTimeout: idleTimeout,
@@ -188,9 +198,59 @@ func NewMultiUserGateway(dataRoot, workerBinary string, idleTimeout time.Duratio
 	}
 
 	if err := gw.loadOrBootstrapUsers(); err != nil {
+		_ = usersDB.Close()
 		return nil, err
 	}
 	return gw, nil
+}
+
+// Close checkpoints and closes the gateway SQLite database.
+func (gw *MultiUserGateway) Close() error {
+	if gw.usersDB == nil {
+		return nil
+	}
+	_, _ = gw.usersDB.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
+	err := gw.usersDB.Close()
+	gw.usersDB = nil
+	return err
+}
+
+func openGatewayDB(dbPath string) (*sql.DB, error) {
+	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("create gateway db: %w", err)
+	}
+	_ = f.Close()
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("open gateway db: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	for _, p := range []string{
+		"PRAGMA journal_mode = WAL;",
+		"PRAGMA busy_timeout = 5000;",
+		"PRAGMA synchronous = NORMAL;",
+	} {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("gateway sqlite %s: %w", p, err)
+		}
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS users (
+		username TEXT PRIMARY KEY,
+		password_hash TEXT NOT NULL,
+		role TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		password_changed_at INTEGER NOT NULL DEFAULT 0,
+		disabled INTEGER NOT NULL DEFAULT 0
+	);`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("init gateway users table: %w", err)
+	}
+	return db, nil
 }
 
 func (gw *MultiUserGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -881,6 +941,39 @@ func (gw *MultiUserGateway) loadOrBootstrapUsers() error {
 			gw.users[u.Username] = u
 		}
 		if len(gw.users) > 0 {
+			return gw.saveUsersLocked()
+		}
+		_ = os.Remove(gw.usersFile)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	if gw.usersDB != nil {
+		rows, err := gw.usersDB.Query(`SELECT username, password_hash, role, created_at, password_changed_at, disabled FROM users`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var u UserAccount
+			var createdNs, changedNs int64
+			var disabledInt int
+			if err := rows.Scan(&u.Username, &u.PasswordHash, &u.Role, &createdNs, &changedNs, &disabledInt); err != nil {
+				return err
+			}
+			if createdNs != 0 {
+				u.CreatedAt = time.Unix(0, createdNs).UTC()
+			}
+			if changedNs != 0 {
+				u.PasswordChangedAt = time.Unix(0, changedNs).UTC()
+			}
+			u.Disabled = disabledInt != 0
+			gw.users[u.Username] = u
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(gw.users) > 0 {
 			return nil
 		}
 	}
@@ -907,15 +1000,65 @@ func (gw *MultiUserGateway) loadOrBootstrapUsers() error {
 }
 
 func (gw *MultiUserGateway) saveUsersLocked() error {
-	list := make([]UserAccount, 0, len(gw.users))
-	for _, u := range gw.users {
-		list = append(list, u)
+	if gw.usersDB == nil {
+		list := make([]UserAccount, 0, len(gw.users))
+		for _, u := range gw.users {
+			list = append(list, u)
+		}
+		data, err := json.MarshalIndent(list, "", "  ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(gw.usersFile, data, 0o600)
 	}
-	data, err := json.MarshalIndent(list, "", "  ")
+
+	tx, err := gw.usersDB.Begin()
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(gw.usersFile, data, 0o600)
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	if _, err := tx.Exec(`DELETE FROM users`); err != nil {
+		return err
+	}
+	if len(gw.users) > 0 {
+		stmt, err := tx.Prepare(`INSERT INTO users (username, password_hash, role, created_at, password_changed_at, disabled) VALUES (?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		for _, u := range gw.users {
+			var createdNs, changedNs int64
+			if !u.CreatedAt.IsZero() {
+				createdNs = u.CreatedAt.UnixNano()
+			}
+			if !u.PasswordChangedAt.IsZero() {
+				changedNs = u.PasswordChangedAt.UnixNano()
+			}
+			disabledInt := 0
+			if u.Disabled {
+				disabledInt = 1
+			}
+			if _, err := stmt.Exec(u.Username, u.PasswordHash, u.Role, createdNs, changedNs, disabledInt); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+		}
+		if err := stmt.Close(); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	tx = nil
+
+	// Remove any migrated legacy users.json once SQLite holds the committed table.
+	_ = os.Remove(gw.usersFile)
+	return nil
 }
 
 // hashPassword produces a bcrypt hash. The gateway originally stored

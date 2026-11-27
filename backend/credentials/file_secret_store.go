@@ -17,15 +17,25 @@ import (
 // the server build's backing store for the sync keychain; desktop builds use
 // the platform keychain instead.
 type FileSecretStore struct {
-	mu   sync.Mutex
-	path string
-	s    *Store
+	mu      sync.Mutex
+	path    string
+	s       *Store
+	readFn  func() ([]byte, error)
+	writeFn func([]byte) error
 }
 
 // NewFileSecretStore builds a FileSecretStore persisting to path, encrypting
 // values with the given credential store's master key.
 func NewFileSecretStore(path string, s *Store) *FileSecretStore {
 	return &FileSecretStore{path: path, s: s}
+}
+
+// SetBlobIO overrides disk persistence (e.g. to route through SQLite config_blobs).
+func (f *FileSecretStore) SetBlobIO(readFn func() ([]byte, error), writeFn func([]byte) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readFn = readFn
+	f.writeFn = writeFn
 }
 
 type secretFileData struct {
@@ -126,7 +136,13 @@ func (f *FileSecretStore) Rekey(oldKey, newKey []byte) error {
 }
 
 func (f *FileSecretStore) load() (*secretFileData, error) {
-	raw, err := os.ReadFile(f.path)
+	var raw []byte
+	var err error
+	if f.readFn != nil {
+		raw, err = f.readFn()
+	} else {
+		raw, err = os.ReadFile(f.path)
+	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return &secretFileData{Version: 1}, nil
@@ -145,6 +161,9 @@ func (f *FileSecretStore) save(data *secretFileData) error {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
+	}
+	if f.writeFn != nil {
+		return f.writeFn(raw)
 	}
 	tmp := f.path + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {

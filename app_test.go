@@ -329,6 +329,9 @@ func TestResetCredentialsAllowsFreshSetup(t *testing.T) {
 	}
 	cs := credentials.New(dir, testMemKeychain{entries: map[string]string{}})
 	cs.SetSecretFiles(files)
+	cs.SetBlobReader(func(name string) ([]byte, error) {
+		return store.ReadRawBlob(dir, name)
+	})
 	a := &App{dataDir: dir, credentialStore: cs}
 
 	if err := a.ResetCredentials(); err != nil {
@@ -393,6 +396,9 @@ func newRekeyHarness(t *testing.T, startMode, startPass string) rekeyHarness {
 		files = append(files, sf.File)
 	}
 	cs.SetSecretFiles(files)
+	cs.SetBlobReader(func(name string) ([]byte, error) {
+		return store.ReadRawBlob(dir, name)
+	})
 	if err := cs.Setup(startMode, startPass); err != nil {
 		t.Fatal(err)
 	}
@@ -478,18 +484,17 @@ func (h rekeyHarness) app() *App {
 // rekey (a stale file fails here even when meta/keychain were updated).
 func assertAllFilesDecryptUnderKey(t *testing.T, dir string, files []string, key []byte) {
 	t.Helper()
+	verified := 0
 	for _, f := range files {
-		raw, err := os.ReadFile(filepath.Join(dir, f))
+		raw, err := store.ReadRawBlob(dir, f)
 		if err != nil {
 			if os.IsNotExist(err) {
-				// A manifest file that was never written holds no secrets —
-				// every manifest consumer (reset blanking, secret counting)
-				// treats a missing file the same way. sync-keychain.json only
-				// exists on server builds once sync is configured.
+				// sync-keychain.json only exists on server builds once sync is configured.
 				continue
 			}
 			t.Fatalf("%s: %v", f, err)
 		}
+		verified++
 		s := string(raw)
 		i := strings.Index(s, credentials.Prefix)
 		if i < 0 {
@@ -503,6 +508,9 @@ func assertAllFilesDecryptUnderKey(t *testing.T, dir string, files []string, key
 			t.Fatalf("%s: ciphertext does not decrypt under the new key (rekey wrote nothing): %v", f, err)
 		}
 	}
+	if verified < len(files)-1 {
+		t.Fatalf("verified only %d of %d secret blobs; expected all desktop secret blobs in opsbox.db", verified, len(files))
+	}
 }
 
 func rekeyRestart(t *testing.T, h rekeyHarness) *credentials.Store {
@@ -513,6 +521,9 @@ func rekeyRestart(t *testing.T, h rekeyHarness) *credentials.Store {
 	}
 	cs2 := credentials.New(h.dir, h.kc)
 	cs2.SetSecretFiles(files)
+	cs2.SetBlobReader(func(name string) ([]byte, error) {
+		return store.ReadRawBlob(h.dir, name)
+	})
 	if err := cs2.AutoUnlock(); err != nil {
 		t.Fatalf("restart AutoUnlock: %v", err)
 	}

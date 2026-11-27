@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/ys-ll/uniterm/backend/session"
@@ -16,7 +15,7 @@ func TestConnectionTOTPVaultAndSync(t *testing.T) {
 	if err := a.Save(data); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(a.filePath())
+	raw, err := ReadRawBlob(a.configDir, storeFileName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +41,7 @@ func TestConnectionTOTPVaultAndSync(t *testing.T) {
 	if err != nil || out.Connections[0].TOTPSecret != secret {
 		t.Fatal("TOTP sync round trip failed", err)
 	}
-	raw, err = os.ReadFile(b.filePath())
+	raw, err = ReadRawBlob(b.configDir, storeFileName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +64,8 @@ func TestConnectionTOTPRefusesPlaintextWithoutVault(t *testing.T) {
 	if err := s.Save(data); err == nil {
 		t.Fatal("saved plaintext TOTP without a vault")
 	}
-	if _, err := os.Stat(s.filePath()); !os.IsNotExist(err) {
-		t.Fatal("failed save must not create a file")
+	if exists, _ := BlobExists(s.configDir, storeFileName); exists {
+		t.Fatal("failed save must not create a config blob")
 	}
 	s.passwordStore = fakeCipherStore{}
 	data.Connections[0].TOTPSecret = "invalid!"

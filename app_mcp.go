@@ -44,10 +44,6 @@ type MCPStatus struct {
 const mcpTokensFileName = "mcp.json"
 const mcpAuditFileName = "mcp-audit.log"
 
-func (a *App) mcpTokensPath() string {
-	return filepath.Join(a.dataDir, mcpTokensFileName)
-}
-
 // mcpServer is lazily created once stores are ready.
 func (a *App) ensureMCPServer() *mcp.Server {
 	a.mcpOnce.Do(func() {
@@ -184,7 +180,7 @@ func (a *App) mcpSaveToken(rec MCPTokenRecord) error {
 }
 
 func (a *App) mcpReadTokens() (MCPTokensFile, error) {
-	data, err := os.ReadFile(a.mcpTokensPath())
+	data, err := store.ReadRawBlob(a.dataDir, mcpTokensFileName)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return MCPTokensFile{Tokens: []MCPTokenRecord{}}, nil
@@ -206,10 +202,7 @@ func (a *App) mcpWriteTokens(f MCPTokensFile) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(a.dataDir, 0755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(a.mcpTokensPath(), buf, 0600); err != nil {
+	if err := store.WriteRawBlob(a.dataDir, mcpTokensFileName, buf); err != nil {
 		return err
 	}
 	// Hot-reload the live server's token set.
@@ -234,17 +227,17 @@ func (a *App) mcpLoadTokens() map[string]mcp.TokenInfo {
 }
 
 // mcpResolveToken backs Env.ResolveToken: resolves a token hash to its name,
-// re-reading mcp.json when its mtime changed (tokens generated/revoked from
-// the UI hot-reload; the file is also authoritative for external writers).
+// re-reading mcp.json when its update timestamp changed (tokens generated/revoked
+// from the UI hot-reload).
 func (a *App) mcpResolveToken(hash string) string {
 	a.mcpTokenCacheMu.Lock()
 	defer a.mcpTokenCacheMu.Unlock()
-	fi, err := os.Stat(a.mcpTokensPath())
-	if err != nil || fi.ModTime() != a.mcpTokenCacheMtime {
-		// Reload (also resets the mtime on failure so we don't hammer the
-		// disk on every request when the file is unreadable).
+	updatedAt, err := store.BlobUpdatedAt(a.dataDir, mcpTokensFileName)
+	if err != nil || !updatedAt.Equal(a.mcpTokenCacheMtime) {
+		// Reload (also resets the timestamp on failure so we don't hammer the
+		// store on every request when the blob is missing/unreadable).
 		a.mcpTokenCache = a.mcpLoadTokens()
-		a.mcpTokenCacheMtime = fi.ModTime()
+		a.mcpTokenCacheMtime = updatedAt
 	}
 	if info, ok := a.mcpTokenCache[hash]; ok {
 		return info.Name

@@ -153,7 +153,20 @@ const cacheTTL = 5 * time.Minute
 var (
 	sharedClientOnce sync.Once
 	sharedClient     *http.Client
+
+	cacheIOMu    sync.RWMutex
+	cacheReadFn  func(source string) ([]byte, error)
+	cacheWriteFn func(source string, data []byte) error
 )
+
+// SetCacheIO overrides where release check caches are stored (e.g. opsbox.db).
+// Passing nil clears the override and restores per-user-config-dir JSON cache files.
+func SetCacheIO(readFn func(source string) ([]byte, error), writeFn func(source string, data []byte) error) {
+	cacheIOMu.Lock()
+	cacheReadFn = readFn
+	cacheWriteFn = writeFn
+	cacheIOMu.Unlock()
+}
 
 func sharedHTTPClient() *http.Client {
 	sharedClientOnce.Do(func() {
@@ -171,17 +184,39 @@ func cachePath(source string) string {
 }
 
 func loadCache(source string) *cacheEntry {
-	path := cachePath(source)
-	if path == "" {
-		return nil
+	cacheIOMu.RLock()
+	readFn := cacheReadFn
+	writeFn := cacheWriteFn
+	cacheIOMu.RUnlock()
+
+	var data []byte
+	var err error
+	fromLegacy := false
+	if readFn != nil {
+		data, err = readFn(source)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
+	if readFn == nil || err != nil {
+		path := cachePath(source)
+		if path == "" {
+			return nil
+		}
+		data, err = os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		fromLegacy = true
 	}
+
 	var entry cacheEntry
 	if err := json.Unmarshal(data, &entry); err != nil {
 		return nil
+	}
+	if fromLegacy && writeFn != nil {
+		if writeErr := writeFn(source, data); writeErr == nil {
+			if p := cachePath(source); p != "" {
+				_ = os.Remove(p)
+			}
+		}
 	}
 	if time.Since(entry.Timestamp) > cacheTTL {
 		return nil
@@ -190,12 +225,27 @@ func loadCache(source string) *cacheEntry {
 }
 
 func saveCache(source string, entry *cacheEntry) {
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	cacheIOMu.RLock()
+	writeFn := cacheWriteFn
+	cacheIOMu.RUnlock()
+
+	if writeFn != nil {
+		if writeFn(source, data) == nil {
+			if p := cachePath(source); p != "" {
+				_ = os.Remove(p)
+			}
+		}
+		return
+	}
 	path := cachePath(source)
 	if path == "" {
 		return
 	}
 	os.MkdirAll(filepath.Dir(path), 0755)
-	data, _ := json.Marshal(entry)
 	_ = os.WriteFile(path, data, 0600)
 }
 

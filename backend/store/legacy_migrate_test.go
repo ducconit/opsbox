@@ -1,8 +1,6 @@
 package store
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/ys-ll/uniterm/backend/session"
@@ -41,12 +39,12 @@ func TestMigrateLegacyKeychainToInPlace(t *testing.T) {
 		t.Fatalf("migrated %d secrets, want 2", n)
 	}
 	// connections.json now holds ciphertext.
-	raw, _ := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, _ := ReadRawBlob(dir, storeFileName)
 	wantPW, _ := fakeCipherStore{}.Encrypt("pw1")
 	if !contains(string(raw), wantPW) {
 		t.Fatalf("connection password not migrated: %s", raw)
 	}
-	rawS, _ := os.ReadFile(filepath.Join(dir, settingsFileName))
+	rawS, _ := ReadRawBlob(dir, settingsFileName)
 	wantAK, _ := fakeCipherStore{}.Encrypt("ak1")
 	if !contains(string(rawS), wantAK) {
 		t.Fatalf("apiKey not migrated: %s", rawS)

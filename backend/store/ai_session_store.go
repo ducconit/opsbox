@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -59,8 +61,8 @@ type AISessionStore struct {
 	configDir string
 
 	mu sync.Mutex
-	// shardHashes caches each shard's content hash (shard name → jsonHash)
-	// so Save only rewrites shards whose content actually changed.
+	// shardHashes caches each session's content hash (id → jsonHash)
+	// so Save only updates rows whose content actually changed.
 	shardHashes map[string]string
 }
 
@@ -79,52 +81,209 @@ func (s *AISessionStore) shardDir() string {
 	return filepath.Join(s.configDir, aiSessionDirName)
 }
 
-// shardPath returns the per-session shard file path. Falls back to a hash
-// subdir if id contains path-traversal chars (defensive — ids are normally
-// app-generated UUIDs).
-func (s *AISessionStore) shardPath(id string) string {
-	return filepath.Join(s.shardDir(), filepath.Base(id)+".json")
-}
-
-// Save writes each session as its own shard under ai-sessions/<id>.json.
-// Removing the full-file marshal eliminates the O(total-size) memory spike
-// from F-103. Orphan shards (sessions no longer in data) are removed.
-// F-103.
+// Save persists each session into the ai_sessions SQLite table inside a single
+// transaction, updating only changed payloads (F-103/F-105) and removing any
+// orphan sessions no longer present in data.Sessions.
 func (s *AISessionStore) Save(data AISessionData) error {
-	if err := os.MkdirAll(s.shardDir(), 0755); err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.migrateLegacyLocked(); err != nil {
 		return err
 	}
 
+	db, err := openDB(s.configDir)
+	if err != nil {
+		return err
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
 	wanted := make(map[string]struct{}, len(data.Sessions))
-	for i := range data.Sessions {
-		sess := data.Sessions[i]
+	nextHashes := make(map[string]string, len(data.Sessions))
+
+	for seq, sess := range data.Sessions {
 		if sess.ID == "" {
 			continue
 		}
-		// Use filepath.Base(id) for both the shard name and the wanted
-		// key so orphan cleanup matches against the actual on-disk name
-		// (the only path the cleanup pass sees).
-		name := filepath.Base(sess.ID)
-		wanted[name] = struct{}{}
-		// Shared Save envelope (filestore.go) per shard: skip when the
-		// shard's content is unchanged (lastSavedHash comes from the
-		// per-shard hash cache). The wanted set above is still recorded, so
-		// skipped shards survive the orphan cleanup below.
-		s.mu.Lock()
-		last := s.shardHashes[name]
-		s.mu.Unlock()
-		h, err := saveEncryptedFile(aiSessionFileName, filepath.Join(s.shardDir(), name+".json"), &sess, nil, last)
-		s.mu.Lock()
-		if s.shardHashes == nil {
-			s.shardHashes = make(map[string]string)
-		}
-		s.shardHashes[name] = h
-		s.mu.Unlock()
+		wanted[sess.ID] = struct{}{}
+
+		payload, err := json.MarshalIndent(sess, "", "  ")
 		if err != nil {
-			return fmt.Errorf("write shard %s: %w", sess.ID, err)
+			return fmt.Errorf("marshal session %s: %w", sess.ID, err)
+		}
+		h, err := jsonHash(sess)
+		if err != nil {
+			return fmt.Errorf("hash session %s: %w", sess.ID, err)
+		}
+		nextHashes[sess.ID] = h
+
+		if s.shardHashes[sess.ID] == h {
+			// Keep sequence order up-to-date even when payload didn't change.
+			if _, err := tx.Exec(`UPDATE ai_sessions SET seq = ? WHERE id = ? AND seq != ?`, seq, sess.ID, seq); err != nil {
+				return fmt.Errorf("update session order %s: %w", sess.ID, err)
+			}
+			continue
+		}
+
+		if _, err := tx.Exec(
+			`INSERT INTO ai_sessions (id, name, created_at, updated_at, seq, payload, content_hash)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(id) DO UPDATE SET
+			   name = excluded.name,
+			   created_at = excluded.created_at,
+			   updated_at = excluded.updated_at,
+			   seq = excluded.seq,
+			   payload = excluded.payload,
+			   content_hash = excluded.content_hash`,
+			sess.ID, sess.Name, sess.CreatedAt, sess.UpdatedAt, seq, payload, h,
+		); err != nil {
+			return fmt.Errorf("upsert session %s: %w", sess.ID, err)
 		}
 	}
 
+	// Remove orphan rows no longer present in data.Sessions.
+	rows, err := tx.Query(`SELECT id FROM ai_sessions`)
+	if err != nil {
+		return err
+	}
+	var orphans []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if _, keep := wanted[id]; !keep {
+			orphans = append(orphans, id)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range orphans {
+		if _, err := tx.Exec(`DELETE FROM ai_sessions WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("delete orphan session %s: %w", id, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	tx = nil
+
+	s.shardHashes = nextHashes
+	return nil
+}
+
+// Load reads every session from opsbox.db (ai_sessions), running any one-time
+// migration from legacy ai-sessions.json and ai-sessions/*.json shards first.
+func (s *AISessionStore) Load() (AISessionData, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.migrateLegacyLocked(); err != nil {
+		// Migration failures must not block load — fall through to DB scan.
+		_ = err
+	}
+
+	out := AISessionData{Sessions: []AISessionEntry{}, CurrentSessionID: ""}
+
+	db, ok, err := openDBIfExists(s.configDir)
+	if err != nil {
+		return AISessionData{}, err
+	}
+	if !ok {
+		return out, nil
+	}
+
+	rows, err := db.Query(`SELECT id, payload, content_hash FROM ai_sessions ORDER BY seq ASC, updated_at DESC, id ASC`)
+	if err != nil {
+		return AISessionData{}, err
+	}
+	defer rows.Close()
+
+	hashes := make(map[string]string)
+	var corruptIDs []string
+	var corruptPayloads [][]byte
+	for rows.Next() {
+		var id, hash string
+		var payload []byte
+		if err := rows.Scan(&id, &payload, &hash); err != nil {
+			return AISessionData{}, err
+		}
+		var sess AISessionEntry
+		if err := json.Unmarshal(payload, &sess); err != nil || sess.ID == "" {
+			corruptIDs = append(corruptIDs, id)
+			corruptPayloads = append(corruptPayloads, payload)
+			continue
+		}
+		if hash == "" {
+			if h, err := jsonHash(sess); err == nil {
+				hash = h
+			}
+		}
+		hashes[sess.ID] = hash
+		out.Sessions = append(out.Sessions, sess)
+	}
+	if err := rows.Err(); err != nil {
+		return AISessionData{}, err
+	}
+	_ = rows.Close()
+
+	for i, id := range corruptIDs {
+		quarantineDBBlob(s.configDir, aiSessionDirName+"-"+filepath.Base(id)+".json", corruptPayloads[i])
+		_, _ = db.Exec(`DELETE FROM ai_sessions WHERE id = ?`, id)
+	}
+
+	s.shardHashes = hashes
+	return out, nil
+}
+
+// migrateLegacyLocked imports both the legacy monolithic ai-sessions.json file
+// and legacy ai-sessions/*.json shard files into opsbox.db, deleting migrated
+// files only after SQLite commit succeeds. Caller must hold s.mu.
+func (s *AISessionStore) migrateLegacyLocked() error {
+	if err := s.migrateLegacyMonolithicLocked(); err != nil {
+		return err
+	}
+	return s.migrateLegacyShardsLocked()
+}
+
+func (s *AISessionStore) migrateLegacyMonolithicLocked() error {
+	legacyPath := s.filePath()
+	raw, err := os.ReadFile(legacyPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var legacy AISessionData
+	if err := json.Unmarshal(raw, &legacy); err != nil {
+		quarantineCorrupt(legacyPath)
+		return nil
+	}
+	if len(legacy.Sessions) > 0 {
+		if err := s.upsertMigratedSessionsLocked(legacy.Sessions); err != nil {
+			return err
+		}
+	}
+	return os.Remove(legacyPath)
+}
+
+func (s *AISessionStore) migrateLegacyShardsLocked() error {
 	entries, err := os.ReadDir(s.shardDir())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -132,88 +291,102 @@ func (s *AISessionStore) Save(data AISessionData) error {
 		}
 		return err
 	}
+
+	var migratedSessions []AISessionEntry
+	var migratedPaths []string
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if filepath.Ext(name) != ".json" {
-			continue
-		}
-		id := name[:len(name)-len(".json")]
-		if _, keep := wanted[id]; keep {
-			continue
-		}
-		_ = os.Remove(filepath.Join(s.shardDir(), name))
-		s.mu.Lock()
-		delete(s.shardHashes, id)
-		s.mu.Unlock()
-	}
-
-	return nil
-}
-
-// Load reads every shard in ai-sessions/ and decodes them. Runs the
-// one-time migration from the legacy ai-sessions.json file if present.
-// F-103.
-func (s *AISessionStore) Load() (AISessionData, error) {
-	if err := s.migrateLegacy(); err != nil {
-		// Migration failures must not block load — log via returned error
-		// only if caller cares; otherwise fall through to shard scan.
-		_ = err
-	}
-
-	out := AISessionData{Sessions: []AISessionEntry{}, CurrentSessionID: ""}
-
-	entries, err := os.ReadDir(s.shardDir())
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return out, nil
-		}
-		return AISessionData{}, err
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if filepath.Ext(e.Name()) != ".json" {
+		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
 			continue
 		}
 		path := filepath.Join(s.shardDir(), e.Name())
-		sess, _, hash, existed, err := loadEncryptedFile[AISessionEntry](aiSessionFileName, path, nil)
-		if err != nil || !existed || sess.ID == "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
 			continue
 		}
-		// Seed the per-shard skip-state so an unchanged first Save after
-		// startup doesn't rewrite the shard.
-		s.mu.Lock()
-		if s.shardHashes == nil {
-			s.shardHashes = make(map[string]string)
+		var sess AISessionEntry
+		if err := json.Unmarshal(raw, &sess); err != nil {
+			quarantineCorrupt(path)
+			continue
 		}
-		s.shardHashes[e.Name()[:len(e.Name())-len(".json")]] = hash
-		s.mu.Unlock()
-		out.Sessions = append(out.Sessions, sess)
+		if sess.ID == "" {
+			_ = os.Remove(path)
+			continue
+		}
+		migratedSessions = append(migratedSessions, sess)
+		migratedPaths = append(migratedPaths, path)
 	}
 
-	return out, nil
-}
-
-// migrateLegacy splits the old ai-sessions.json into per-session shards
-// and deletes the legacy file. Idempotent — no-op once shards exist.
-func (s *AISessionStore) migrateLegacy() error {
-	if _, err := os.Stat(s.filePath()); err != nil {
-		return nil
-	}
-	legacy, _, _, _, err := loadEncryptedFile[AISessionData](aiSessionFileName, s.filePath(), nil)
-	if err != nil {
-		// Corrupt legacy file was already quarantined; skip migration
-		// without blocking load.
-		return nil
-	}
-	if len(legacy.Sessions) > 0 {
-		if err := s.Save(legacy); err != nil {
+	if len(migratedSessions) > 0 {
+		if err := s.upsertMigratedSessionsLocked(migratedSessions); err != nil {
 			return err
 		}
 	}
-	return os.Remove(s.filePath())
+	for _, p := range migratedPaths {
+		_ = os.Remove(p)
+	}
+	// Remove empty shard directory; leaves directory intact if .corrupt-* remain.
+	_ = os.Remove(s.shardDir())
+	return nil
+}
+
+func (s *AISessionStore) upsertMigratedSessionsLocked(sessions []AISessionEntry) error {
+	db, err := openDB(s.configDir)
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	var maxSeq sql.NullInt64
+	_ = tx.QueryRow(`SELECT MAX(seq) FROM ai_sessions`).Scan(&maxSeq)
+	baseSeq := 0
+	if maxSeq.Valid {
+		baseSeq = int(maxSeq.Int64) + 1
+	}
+
+	if s.shardHashes == nil {
+		s.shardHashes = make(map[string]string)
+	}
+
+	for i, sess := range sessions {
+		if sess.ID == "" {
+			continue
+		}
+		payload, err := json.MarshalIndent(sess, "", "  ")
+		if err != nil {
+			return err
+		}
+		h, err := jsonHash(sess)
+		if err != nil {
+			return err
+		}
+		seq := baseSeq + i
+		if _, err := tx.Exec(
+			`INSERT INTO ai_sessions (id, name, created_at, updated_at, seq, payload, content_hash)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(id) DO UPDATE SET
+			   name = excluded.name,
+			   created_at = excluded.created_at,
+			   updated_at = excluded.updated_at,
+			   payload = excluded.payload,
+			   content_hash = excluded.content_hash`,
+			sess.ID, sess.Name, sess.CreatedAt, sess.UpdatedAt, seq, payload, h,
+		); err != nil {
+			return err
+		}
+		s.shardHashes[sess.ID] = h
+	}
+
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	tx = nil
+	return nil
 }

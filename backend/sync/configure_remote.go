@@ -107,7 +107,7 @@ func (s *SyncService) ConfigureRepoRemote(backend string, remote RemoteConfig, s
 			return nil, err
 		}
 
-		if isConfigDirEmpty(files, s.dataDir) {
+		if s.isLocalEmpty(files) {
 			// Local empty → adopt the remote wholesale. The anchor is scoped
 			// to this device's files, matching what syncSnapshot compares.
 			if _, err := s.pullSnapshot(files, s.repoPath, encKey, scopedAggregateHash(manifest.FileHashes, files)); err != nil {
@@ -125,7 +125,7 @@ func (s *SyncService) ConfigureRepoRemote(backend string, remote RemoteConfig, s
 				Direction: SyncConflict,
 				Message:   "本地和远端配置不一致，请选择覆盖方向",
 				Conflict: &ConflictInfo{
-					LocalTime:  getConfigModTime(s.dataDir),
+					LocalTime:  s.localConfigModTime(files),
 					RemoteTime: manifest.UpdatedAt,
 				},
 			}, nil

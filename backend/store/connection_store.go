@@ -109,7 +109,7 @@ func (s *ConnectionStore) save(data session.ConnectionStoreData, force bool) err
 }
 
 func (s *ConnectionStore) Load() (session.ConnectionStoreData, error) {
-	raw, err := os.ReadFile(s.filePath())
+	raw, fromDB, err := readConfigBlob(s.configDir, storeFileName)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return session.ConnectionStoreData{
@@ -123,11 +123,17 @@ func (s *ConnectionStore) Load() (session.ConnectionStoreData, error) {
 	// Try new format first: {"groups": [...], "connections": [...]}
 	data, res, err := loadEncryptedData[session.ConnectionStoreData](storeFileName, raw, s.passwordStore)
 	if err == nil && (data.Groups != nil || data.Connections != nil) {
+		if !fromDB {
+			_ = WriteRawBlob(s.configDir, storeFileName, raw)
+		}
 		return s.finishLoaded(&data, res), nil
 	}
 	if err != nil && !errors.Is(err, errUnparseableConfig) {
 		// Parsed as the new shape but the fields wouldn't decrypt — the file
 		// itself is intact, surface the error instead of quarantining.
+		if !fromDB {
+			_ = WriteRawBlob(s.configDir, storeFileName, raw)
+		}
 		return session.ConnectionStoreData{}, err
 	}
 
@@ -136,9 +142,18 @@ func (s *ConnectionStore) Load() (session.ConnectionStoreData, error) {
 	if err != nil {
 		if errors.Is(err, errUnparseableConfig) {
 			// STORE-09: rename corrupt JSON aside before re-attempting.
-			quarantineCorrupt(s.filePath())
+			if !fromDB {
+				quarantineCorrupt(s.filePath())
+			} else {
+				quarantineDBBlob(s.configDir, storeFileName, raw)
+			}
+		} else if !fromDB {
+			_ = WriteRawBlob(s.configDir, storeFileName, raw)
 		}
 		return session.ConnectionStoreData{}, err
+	}
+	if !fromDB {
+		_ = WriteRawBlob(s.configDir, storeFileName, raw)
 	}
 	return s.finishLoaded(&session.ConnectionStoreData{
 		Groups:      []session.ConnectionGroup{},

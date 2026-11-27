@@ -43,8 +43,9 @@ type SyncService struct {
 	// stores holds the config-exchange registry (SyncableStore), wired in
 	// at startup. nil until set; sync then moves each store's blob through
 	// ExportPlain/ImportPlain instead of touching per-file enc/dec itself.
-	stores []SyncableStore
-	mu     sync.Mutex
+	stores         []SyncableStore
+	localModTimeFn func(files []string) time.Time
+	mu             sync.Mutex
 
 	// ready is closed by NewSyncService() once the disk-touching
 	// init (UserConfigDir → MkdirAll → NewKeychain → NewSyncConfigStore)
@@ -868,7 +869,7 @@ func (s *SyncService) ConfigureRepo(repoURL, username, token, masterPassword str
 			return nil, fmt.Errorf("decrypt remote for comparison: %w", err)
 		}
 
-		localEmpty := isConfigDirEmpty(files, s.dataDir)
+		localEmpty := s.isLocalEmpty(files)
 		remoteEmpty := isConfigDirEmpty(files, tmpDir)
 
 		if localEmpty {
@@ -914,7 +915,7 @@ func (s *SyncService) ConfigureRepo(repoURL, username, token, masterPassword str
 					_ = s.keychain.SetGitToken(token)
 				}
 				_ = s.configStore.Save(cfg)
-				localTime := getConfigModTime(s.dataDir)
+				localTime := s.localConfigModTime(files)
 				remoteTime := getConfigModTime(tmpDir)
 				s.updateLastSyncResult("conflict", "")
 				return &SyncResult{
@@ -1014,6 +1015,53 @@ func (s *SyncService) ConfigureRepo(repoURL, username, token, masterPassword str
 
 	s.updateLastSyncResult("success", "")
 	return &SyncResult{Direction: SyncPush, Message: "仓库配置成功"}, nil
+}
+
+// SetLocalModTimeFunc wires a callback returning the latest modification time
+// of the named config blobs in the backing store (e.g. opsbox.db config_blobs).
+func (s *SyncService) SetLocalModTimeFunc(fn func(files []string) time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.localModTimeFn = fn
+}
+
+func (s *SyncService) localConfigModTime(files []string) time.Time {
+	if s.localModTimeFn != nil {
+		return s.localModTimeFn(files)
+	}
+	return getConfigModTime(s.dataDir)
+}
+
+// isLocalEmpty reports whether local storage has no meaningful data across files.
+// When SyncableStores are wired (SQLite-backed stores), it inspects ExportPlain
+// directly rather than probing legacy flat .json files on disk.
+func (s *SyncService) isLocalEmpty(files []string) bool {
+	if len(s.stores) == 0 {
+		return isConfigDirEmpty(files, s.dataDir)
+	}
+	byBlob := make(map[string]SyncableStore, len(s.stores))
+	for _, st := range s.stores {
+		byBlob[st.BlobName()] = st
+	}
+	for _, name := range files {
+		st := byBlob[name]
+		if st == nil {
+			continue
+		}
+		raw, err := st.ExportPlain()
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			// Unreadable or locked store must never be treated as empty.
+			return false
+		}
+		v, err := jsonValue(raw)
+		if err != nil || v != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // getConfigModTime returns the latest modification time of config files in a directory.

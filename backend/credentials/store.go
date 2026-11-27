@@ -54,8 +54,11 @@ type Store struct {
 	// secretFiles is the wired list of config files that may carry in-place
 	// ciphertext (see SetSecretFiles). Read under mu.
 	secretFiles []string
-	dataDir  string
-	keychain Keychain
+	// blobReader optionally reads named config blobs (e.g. from SQLite)
+	// instead of direct disk files. Read under mu; nil falls back to os.ReadFile.
+	blobReader    func(name string) ([]byte, error)
+	dataDir       string
+	keychain      Keychain
 	mu            stdsync.Mutex
 	mode          string
 	salt          []byte
@@ -339,7 +342,7 @@ func (s *Store) recoverKey() ([]byte, string) {
 func (s *Store) countSecretsLocked() int {
 	count := 0
 	for _, name := range s.secretFiles {
-		data, err := os.ReadFile(filepath.Join(s.dataDir, name))
+		data, err := s.readSecretBlob(s.blobReader, name)
 		if err != nil || !bytes.Contains(data, []byte(Prefix)) {
 			continue
 		}
@@ -408,9 +411,10 @@ var ErrWrongMasterPassword = errors.New("master password does not decrypt this d
 func (s *Store) verifyKey(key []byte) bool {
 	s.mu.Lock()
 	files := s.secretFiles
+	reader := s.blobReader
 	s.mu.Unlock()
 	for _, name := range files {
-		data, err := os.ReadFile(filepath.Join(s.dataDir, name))
+		data, err := s.readSecretBlob(reader, name)
 		if err != nil || !bytes.Contains(data, []byte(Prefix)) {
 			continue
 		}
@@ -488,15 +492,31 @@ func (s *Store) SetSecretFiles(files []string) {
 	s.secretFiles = append([]string{}, files...)
 }
 
+// SetBlobReader overrides how secret-carrying config blobs are read (e.g.
+// from opsbox.db instead of legacy .json files).
+func (s *Store) SetBlobReader(fn func(name string) ([]byte, error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.blobReader = fn
+}
+
+func (s *Store) readSecretBlob(reader func(name string) ([]byte, error), name string) ([]byte, error) {
+	if reader != nil {
+		return reader(name)
+	}
+	return os.ReadFile(filepath.Join(s.dataDir, name))
+}
+
 // storeHasSecrets reports whether any wired config file in the data dir
 // already contains in-place enc:v1 ciphertext. A bare Setup on such a dir
 // would orphan the existing ciphertext, so it must be guarded.
 func (s *Store) storeHasSecrets() bool {
 	s.mu.Lock()
 	files := s.secretFiles
+	reader := s.blobReader
 	s.mu.Unlock()
 	for _, name := range files {
-		data, err := os.ReadFile(filepath.Join(s.dataDir, name))
+		data, err := s.readSecretBlob(reader, name)
 		if err != nil {
 			continue
 		}

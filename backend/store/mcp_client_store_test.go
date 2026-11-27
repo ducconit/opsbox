@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestMCPClientConfigValidate(t *testing.T) {
@@ -56,14 +55,14 @@ func TestMCPClientSecretsUseSharedEnvelopeWithoutMutatingInput(t *testing.T) {
 	if err := s.Save(clients); !errors.Is(err, ErrNoCipher) {
 		t.Fatalf("unwired secret save: %v", err)
 	}
-	if _, err := os.Stat(s.Path()); !errors.Is(err, os.ErrNotExist) {
+	if exists, err := BlobExists(s.configDir, mcpClientsFileName); err != nil || exists {
 		t.Fatal("unwired save created config")
 	}
 	s.SetPasswordStore(fakeCipherStore{})
 	if err := s.Save(clients); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := os.ReadFile(s.Path())
+	raw, _ := ReadRawBlob(s.configDir, mcpClientsFileName)
 	if strings.Contains(string(raw), "sensitive-") || !strings.Contains(string(raw), "enc:v1:") {
 		t.Fatalf("secrets not encrypted")
 	}
@@ -76,15 +75,18 @@ func TestMCPClientSecretsUseSharedEnvelopeWithoutMutatingInput(t *testing.T) {
 	if err != nil || got[0].Headers["Authorization"] != "sensitive-header" || got[0].Env["KEY"] != "sensitive-env" {
 		t.Fatalf("secret round trip failed: %v", err)
 	}
-	old := time.Unix(1700000000, 0)
-	if err := os.Chtimes(s.Path(), old, old); err != nil {
+	beforeTS, err := BlobUpdatedAt(s.configDir, mcpClientsFileName)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := reopened.Save(got); err != nil {
 		t.Fatal(err)
 	}
-	info, _ := os.Stat(s.Path())
-	if !info.ModTime().Equal(old) {
+	afterTS, err := BlobUpdatedAt(s.configDir, mcpClientsFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterTS.Equal(beforeTS) {
 		t.Fatal("unchanged config was rewritten")
 	}
 }
@@ -99,7 +101,7 @@ func TestMCPClientStoreMigratesPlaintextAndQuarantinesCorruption(t *testing.T) {
 	if err != nil || got[0].Env["KEY"] != "legacy-secret" {
 		t.Fatalf("migration: %v", err)
 	}
-	raw, _ := os.ReadFile(s.Path())
+	raw, _ := ReadRawBlob(s.configDir, mcpClientsFileName)
 	if strings.Contains(string(raw), "legacy-secret") {
 		t.Fatal("legacy plaintext not migrated")
 	}
@@ -117,7 +119,7 @@ func TestMCPClientStoreMigratesPlaintextAndQuarantinesCorruption(t *testing.T) {
 	if err := s.Save(nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(s.Path()); err != nil {
+	if exists, err := BlobExists(s.configDir, mcpClientsFileName); err != nil || !exists {
 		t.Fatal("save after quarantine was skipped")
 	}
 }

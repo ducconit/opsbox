@@ -2,7 +2,6 @@ package store
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/ys-ll/uniterm/backend/session"
@@ -36,10 +35,11 @@ func TestIdentityStoreRoundTrip(t *testing.T) {
 		t.Fatalf("save: %v", err)
 	}
 	// 落盘后 password 字段应为密文，KeyPath 保持明文
-	raw, err := readFileString(filepath.Join(dir, "identities.json"))
+	rawBytes, err := ReadRawBlob(dir, "identities.json")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
+	raw := string(rawBytes)
 	if contains(raw, `"password": "pw"`) {
 		t.Fatal("password was not encrypted on disk")
 	}
@@ -72,10 +72,11 @@ func TestIdentityStoreKeyTextRoundTrip(t *testing.T) {
 		t.Fatalf("save: %v", err)
 	}
 
-	raw, err := readFileString(filepath.Join(dir, "identities.json"))
+	rawBytes, err := ReadRawBlob(dir, "identities.json")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
+	raw := string(rawBytes)
 	if contains(raw, keyText) {
 		t.Fatal("KeyContent was not encrypted on disk")
 	}

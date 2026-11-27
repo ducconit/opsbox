@@ -6,9 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsCompressibleAsset(t *testing.T) {
@@ -138,4 +141,78 @@ func TestCompressibleAssets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGatewayUsersSQLiteAndLegacyMigration(t *testing.T) {
+	t.Run("fresh bootstrap persists to gateway.db without users.json", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("UNITERM_ADMIN_USER", "opsadmin")
+		t.Setenv("UNITERM_ADMIN_PASSWORD", "supersecret-pass")
+
+		gw, err := NewMultiUserGateway(dir, "/nonexistent-worker", time.Minute)
+		if err != nil {
+			t.Fatalf("NewMultiUserGateway: %v", err)
+		}
+		dbPath := filepath.Join(dir, "gateway", "gateway.db")
+		info, err := os.Stat(dbPath)
+		if err != nil {
+			t.Fatalf("gateway.db missing: %v", err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("gateway.db perms = %#o, want 0600", info.Mode().Perm())
+		}
+		if _, err := os.Stat(filepath.Join(dir, "gateway", "users.json")); !os.IsNotExist(err) {
+			t.Fatalf("users.json should not be created when using gateway.db, err=%v", err)
+		}
+
+		// Add another user and persist cleanly across restart.
+		gw.usersMu.Lock()
+		gw.users["alice"] = UserAccount{
+			Username:     "alice",
+			PasswordHash: hashPassword("alice-pass"),
+			Role:         "user",
+			CreatedAt:    time.Now().UTC(),
+		}
+		if err := gw.saveUsersLocked(); err != nil {
+			gw.usersMu.Unlock()
+			t.Fatalf("saveUsersLocked: %v", err)
+		}
+		gw.usersMu.Unlock()
+		_ = gw.Close()
+
+		gw2, err := NewMultiUserGateway(dir, "/nonexistent-worker", time.Minute)
+		if err != nil {
+			t.Fatalf("reopen NewMultiUserGateway: %v", err)
+		}
+		defer gw2.Close()
+		if len(gw2.users) != 2 || gw2.users["opsadmin"].Role != "admin" || gw2.users["alice"].Role != "user" {
+			t.Fatalf("restored users mismatch: %+v", gw2.users)
+		}
+	})
+
+	t.Run("migrates legacy users.json into gateway.db and deletes legacy file", func(t *testing.T) {
+		dir := t.TempDir()
+		gwDir := filepath.Join(dir, "gateway")
+		if err := os.MkdirAll(gwDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyUsers := `[{"username":"legacyadmin","passwordHash":"` + hashPassword("pw") + `","role":"admin","createdAt":"2026-01-01T00:00:00Z"}]`
+		legacyPath := filepath.Join(gwDir, "users.json")
+		if err := os.WriteFile(legacyPath, []byte(legacyUsers), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		gw, err := NewMultiUserGateway(dir, "/nonexistent-worker", time.Minute)
+		if err != nil {
+			t.Fatalf("NewMultiUserGateway migration: %v", err)
+		}
+		defer gw.Close()
+
+		if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+			t.Fatalf("legacy users.json should be removed after SQLite migration, err=%v", err)
+		}
+		if u, ok := gw.users["legacyadmin"]; !ok || u.Role != "admin" {
+			t.Fatalf("migrated user missing: %+v", gw.users)
+		}
+	})
 }

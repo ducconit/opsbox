@@ -2,8 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/ys-ll/uniterm/backend/credentials"
@@ -67,7 +65,7 @@ func TestLoadLegacyFallBackLazyMigrates(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	raw, _ := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, _ := ReadRawBlob(dir, storeFileName)
 	var d session.ConnectionStoreData
 	if err := json.Unmarshal(raw, &d); err != nil {
 		t.Fatalf("reparse: %v", err)

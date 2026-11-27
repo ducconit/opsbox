@@ -23,10 +23,11 @@ func TestProxyStoreRoundTrip(t *testing.T) {
 	if err := s.Save(in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	raw, err := readFileString(filepath.Join(dir, "proxies.json"))
+	rawBytes, err := ReadRawBlob(dir, "proxies.json")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
+	raw := string(rawBytes)
 	if contains(raw, `"pass": "pw"`) {
 		t.Fatal("pass was not encrypted on disk")
 	}

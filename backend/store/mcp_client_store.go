@@ -178,11 +178,12 @@ func (s *MCPClientStore) Load() ([]MCPClientConfig, error) {
 func (s *MCPClientStore) BlobName() string { return mcpClientsFileName }
 
 func (s *MCPClientStore) ExportPlain() ([]byte, error) {
-	if _, err := os.Stat(s.filePath()); err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%s: %w", mcpClientsFileName, fs.ErrNotExist)
-		}
+	exists, err := BlobExists(s.configDir, mcpClientsFileName)
+	if err != nil {
 		return nil, err
+	}
+	if !exists {
+		return nil, fmt.Errorf("%s: %w", mcpClientsFileName, fs.ErrNotExist)
 	}
 	clients, err := s.Load()
 	if err != nil {

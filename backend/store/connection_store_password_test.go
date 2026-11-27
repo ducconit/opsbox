@@ -26,7 +26,7 @@ func TestConnectionStore_SaveEncryptsPassword(t *testing.T) {
 	if err := s.Save(data); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, err := ReadRawBlob(dir, storeFileName)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestConnectionStore_IdentityKeepsOverrideUser(t *testing.T) {
 	if err := s.Save(data); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, err := ReadRawBlob(dir, storeFileName)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -109,12 +109,12 @@ func TestConnectionStore_LoadMigratesLegacyPlaintext(t *testing.T) {
 	if data.Connections[0].Password != "legacy" {
 		t.Fatalf("Load should return plaintext, got %q", data.Connections[0].Password)
 	}
-	raw, _ := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, _ := ReadRawBlob(dir, storeFileName)
 	if !contains(string(raw), "enc:v1:") {
 		t.Fatalf("legacy plaintext not migrated to ciphertext: %s", raw)
 	}
 	if contains(string(raw), "\"password\": \"legacy\"") {
-		t.Fatalf("legacy plaintext still on disk: %s", raw)
+		t.Fatalf("legacy plaintext still in store: %s", raw)
 	}
 }
 
@@ -171,7 +171,7 @@ func TestConnectionStore_SaveEncryptsKeyText(t *testing.T) {
 	if err := s.Save(data); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, err := ReadRawBlob(dir, storeFileName)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestConnectionStore_SaveEncryptsKeyText(t *testing.T) {
 		t.Fatalf("plaintext KeyContent leaked: %s", raw)
 	}
 	if !contains(string(raw), "enc:v1:") {
-		t.Fatalf("expected encrypted KeyContent on disk: %s", raw)
+		t.Fatalf("expected encrypted KeyContent in store: %s", raw)
 	}
 }
 
@@ -221,14 +221,14 @@ func TestConnectionStore_SaveEncryptsKeyPassphrase(t *testing.T) {
 	if err := s.Save(data); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, storeFileName))
+	raw, err := ReadRawBlob(dir, storeFileName)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if contains(string(raw), "key-passphrase") ||
 		contains(string(raw), "inline-key-passphrase") ||
 		contains(string(raw), "-----BEGIN OPENSSH PRIVATE KEY-----") {
-		t.Fatalf("plaintext secret leaked to disk: %s", raw)
+		t.Fatalf("plaintext secret leaked to store: %s", raw)
 	}
 
 	loaded, err := s.Load()

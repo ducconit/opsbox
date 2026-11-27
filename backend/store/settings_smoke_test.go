@@ -27,8 +27,8 @@ func TestSettingsStore_SaveLoadRoundTrip(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, "settings.json")); err != nil {
-		t.Fatalf("expected settings.json to exist: %v", err)
+	if exists, err := BlobExists(dir, settingsFileName); err != nil || !exists {
+		t.Fatalf("expected settings.json blob in opsbox.db to exist: exists=%v err=%v", exists, err)
 	}
 
 	got, err := s.Load()

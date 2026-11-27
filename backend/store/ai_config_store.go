@@ -55,8 +55,8 @@ func (s *AIConfigStore) filePath() string {
 // Exists reports whether ai.json is on disk yet. The one-shot settings→ai
 // migration uses this to stay idempotent.
 func (s *AIConfigStore) Exists() bool {
-	_, err := os.Stat(s.filePath())
-	return err == nil
+	exists, err := BlobExists(s.configDir, aiConfigFileName)
+	return err == nil && exists
 }
 
 // Save writes ai.json, encrypting model apiKeys in place (same policy as

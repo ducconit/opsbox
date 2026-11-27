@@ -291,7 +291,7 @@ func TestClearSecretFieldsBlanksEveryManifestField(t *testing.T) {
 	ClearAllSecretFields(dir)
 
 	for name := range seed {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := ReadRawBlob(dir, name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +300,7 @@ func TestClearSecretFieldsBlanksEveryManifestField(t *testing.T) {
 		}
 	}
 	// Non-secret fields must survive untouched.
-	raw, err := os.ReadFile(filepath.Join(dir, "connections.json"))
+	raw, err := ReadRawBlob(dir, "connections.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestClearSecretFieldsBlanksEveryManifestField(t *testing.T) {
 	if conn.Name != "keepme" || len(conn.Connections) != 2 || conn.Connections[0].Password != "" {
 		t.Fatalf("unexpected cleared connections.json: %s", raw)
 	}
-	raw, _ = os.ReadFile(filepath.Join(dir, "settings.json"))
+	raw, _ = ReadRawBlob(dir, "settings.json")
 	var settings struct {
 		Theme string `json:"theme"`
 	}
