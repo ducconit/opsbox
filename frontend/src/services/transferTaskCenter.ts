@@ -81,11 +81,18 @@ export function registerTransferRoute(sessionId: string, listKey: string, onDone
   perKey.set(listKey, onDone)
 }
 
-/** Drops every route registered for `sessionId` (panel/session closed).
- * Events for an unregistered session are ignored. */
-export function unregisterTransferRoute(sessionId: string) {
+/** Drops a route registered for `sessionId`. When `listKey` is omitted, drops
+ * every route for `sessionId` (session closed); otherwise removes only `listKey`. */
+export function unregisterTransferRoute(sessionId: string, listKey?: string) {
   if (!sessionId) return
-  routes.delete(sessionId)
+  if (!listKey) {
+    routes.delete(sessionId)
+    return
+  }
+  const perKey = routes.get(sessionId)
+  if (!perKey) return
+  perKey.delete(listKey)
+  if (perKey.size === 0) routes.delete(sessionId)
 }
 
 /** Delivers one backend event to every list key registered for its session. */
@@ -114,6 +121,9 @@ function applyTransferEvent(tasks: TransferTaskUI[], msg: Record<string, any>, o
         name: msg.name,
         localPath: msg.localPath || '',
         remotePath: msg.remotePath || '',
+        srcSessionId: msg.srcSessionId || '',
+        dstSessionId: msg.sessionId || '',
+        removeSource: !!msg.removeSource,
         percentage: 0,
         speed: '',
         eta: '',

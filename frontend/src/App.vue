@@ -270,8 +270,8 @@ import { useDuplicateSession } from './composables/useDuplicateSession'
 import { useTunnelCredentials } from './composables/useTunnelCredentials'
 import type { ShortcutAction } from './types/settings'
 import { useI18n } from './i18n'
-import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBackgroundImage, SessionStart, RelaunchApp, ResolveMCPApproval, SessionGetCwd } from '../bindings/github.com/ys-ll/uniterm/app'
-import { waitForTerminalSize } from './services/terminalManager'
+import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBackgroundImage, SessionStart, RelaunchApp, ResolveMCPApproval, SessionGetCwd, OpenPopoutWindow, ListSessions } from '../bindings/github.com/ys-ll/uniterm/app'
+import { waitForTerminalSize, disposeTerminal } from './services/terminalManager'
 import { msg } from './services/message'
 import { unregisterTransferRoute } from './services/transferTaskCenter'
 import type { ConnectionConfig } from './types/session'
@@ -1070,7 +1070,14 @@ onMounted(async () => {
           }
         } catch { /* The recorded directory remains the fallback. */ }
       }
-      openFileBrowser(c, prev?.type === 'start' ? prev : undefined, d?.sourceTabId, initialPath)
+      openFileBrowser(
+        c,
+        prev?.type === 'start' ? prev : undefined,
+        d?.sourceTabId,
+        initialPath,
+        d?.initialLeftSessionId,
+        d?.initialLeftTitle,
+      )
     }
   }) as EventListener)
   window.addEventListener('app:connect-terminal', ((e: CustomEvent) => {
@@ -1123,6 +1130,19 @@ onMounted(async () => {
   // not in a content component, so their right-click 「重连」(Reconnect) is handled here.
   // Terminal and desktop-protocol panels handle the same event themselves.
   window.addEventListener('panel:reconnect', onPanelReconnectEvent)
+  window.addEventListener('app:popout-tab', onPopoutTabEvent)
+  Events.On('popout:dock', (ev) => {
+    const spec = ev?.data as any
+    if (spec?.sessionId) void dockPopoutTab(spec)
+  })
+  Events.On('popout:closed', (ev) => {
+    const payload = ev?.data as { sessionId?: string } | undefined
+    if (payload?.sessionId) {
+      sessionStore.resumeSession(payload.sessionId)
+      sessionStore.removeSession(payload.sessionId)
+      CloseSession(payload.sessionId).catch(() => {})
+    }
+  })
 
   await checkCredentials()
 })
@@ -1678,8 +1698,102 @@ function onSidebarConnect(config: ConnectionConfig, kind?: 'file' | 'wsl-file' |
   return onConnect(config)
 }
 
-function openFileBrowser(config: ConnectionConfig, prevStart?: any, afterTabId?: string, initialPath?: string) {
-  return launchFileBrowser(config, { prevStart, afterTabId, initialPath })
+function openFileBrowser(
+  config: ConnectionConfig,
+  prevStart?: any,
+  afterTabId?: string,
+  initialPath?: string,
+  initialLeftSessionId?: string,
+  initialLeftTitle?: string,
+) {
+  return launchFileBrowser(config, { prevStart, afterTabId, initialPath, initialLeftSessionId, initialLeftTitle })
+}
+
+async function onPopoutTabEvent(e: Event) {
+  if (webServerMode.value) return
+  const tabId = (e as CustomEvent)?.detail?.tabId
+  if (!tabId) return
+  const tab = tabStore.tabs.find(t => t.id === tabId)
+  if (!tab || (tab.type !== 'terminal' && tab.type !== 'sftp')) return
+  const panel = panelStore.getPanel(tab.panelId)
+  if (!panel?.sessionId) return
+
+  const snapshot = tab.type === 'terminal' ? sessionStore.getData(panel.sessionId) : ''
+  try {
+    await OpenPopoutWindow({
+      windowId: '',
+      tabType: tab.type,
+      title: tab.name,
+      sessionId: panel.sessionId,
+      protocol: panel.type,
+      panelId: panel.id,
+      connectionId: panel.config?.id || '',
+      config: (panel.config as any) || undefined,
+      initialPath: panel.initialPath || '',
+      snapshot,
+      initialLeftSessionId: panel.initialLeftSessionId || '',
+      initialLeftTitle: panel.initialLeftTitle || '',
+    })
+  } catch (err: any) {
+    msg.error(err?.toString?.() || 'Failed to open window')
+    return
+  }
+
+  // Detach from main window ONLY after popout window opened — never CloseSession!
+  if (tab.type === 'terminal') {
+    disposeTerminal(panel.sessionId)
+    sessionStore.suspendSession(panel.sessionId)
+    companionStore.disposeForPanels([panel.id]).catch(() => {})
+  }
+  tabStore.closeTab(tab.id)
+  unregisterTransferRoute(panel.sessionId, panel.id)
+  panelStore.removeTransferTasks(panel.id)
+  panelStore.detachPanel(panel.id)
+  nextTick(() => {
+    if (tabStore.tabs.length === 0) {
+      tabStore.createStartTab()
+    }
+  })
+}
+
+async function dockPopoutTab(spec: {
+  tabType?: string
+  title?: string
+  sessionId: string
+  protocol?: string
+  config?: ConnectionConfig | null
+  initialPath?: string
+  snapshot?: string
+  initialLeftSessionId?: string
+  initialLeftTitle?: string
+}) {
+  const tabType = spec.tabType === 'sftp' ? 'sftp' : 'terminal'
+  const panelType = (spec.protocol || (tabType === 'sftp' ? 'sftp' : 'ssh')) as PanelType
+  const panel = panelStore.createPanel(spec.config || null, panelType)
+  if (spec.title) panelStore.updateTitle(panel.id, spec.title)
+  if (spec.initialPath) panel.initialPath = spec.initialPath
+  if (spec.initialLeftSessionId) panel.initialLeftSessionId = spec.initialLeftSessionId
+  if (spec.initialLeftTitle) panel.initialLeftTitle = spec.initialLeftTitle
+  panelStore.bindSession(panel.id, spec.sessionId)
+
+  sessionStore.resumeSession(spec.sessionId)
+  sessionStore.initSession(spec.sessionId)
+  if (tabType === 'terminal' && spec.snapshot) {
+    sessionStore.appendData(spec.sessionId, spec.snapshot)
+  }
+  try {
+    const sessions = await ListSessions()
+    const live = sessions.find((s: { id: string; status: string }) => s.id === spec.sessionId)
+    if (live?.status) {
+      sessionStore.updateStatus(spec.sessionId, live.status as any)
+      panelStore.updateStatus(panel.id, live.status as any)
+    }
+  } catch { /* live status events still arrive over Wails */ }
+
+  const created = tabType === 'sftp'
+    ? tabStore.createTab('sftp', panel.title, panel.id)
+    : tabStore.createTerminalTab(panel.title, panel.id)
+  panelStore.movePanelToTab(panel.id, created.id)
 }
 
 function openMonitorPanel(config: ConnectionConfig, prevStart?: any, afterTabId?: string) {

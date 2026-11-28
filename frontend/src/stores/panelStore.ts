@@ -10,12 +10,15 @@ export interface TransferFileState {
 
 export interface TransferTaskUI {
   id: string
-  type: 'upload' | 'download'
+  type: 'upload' | 'download' | 'cross'
   name: string
   // Full source/target paths from the backend's start payload — the retry
-  // spec round-trips these back to SftpRetryTransfer.
+  // spec round-trips these back to SftpRetryTransfer (or SftpCrossTransfer).
   localPath: string
   remotePath: string
+  srcSessionId?: string
+  dstSessionId?: string
+  removeSource?: boolean
   percentage: number
   speed: string
   eta: string
@@ -108,6 +111,12 @@ export const usePanelStore = defineStore('panel', () => {
     if (p?.sessionId) {
       UnregisterSession(p.sessionId).catch(() => {})
     }
+    panelState.panels.delete(id)
+  }
+
+  /** Removes a panel from this window's local state WITHOUT closing or
+   * unregistering the backing Go session (used when tearing a tab into a popout window). */
+  function detachPanel(id: string) {
     panelState.panels.delete(id)
   }
 
@@ -237,6 +246,7 @@ export const usePanelStore = defineStore('panel', () => {
     removeTransferTasks,
     createPanel,
     removePanel,
+    detachPanel,
     getPanel,
     bindSession,
     updateStatus,

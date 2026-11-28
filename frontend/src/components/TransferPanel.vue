@@ -32,7 +32,11 @@
     <div v-else-if="!collapsed" class="transfer-progress-bar">
       <div v-for="task in tasks" :key="task.id" class="transfer-task-wrap">
         <div class="transfer-task">
-          <span class="task-type"><ArrowUp v-if="task.type === 'upload'" :size="'0.75rem'" /><ArrowDown v-else :size="'0.75rem'" /></span>
+          <span class="task-type">
+            <ArrowLeftRight v-if="task.type === 'cross'" :size="'0.75rem'" />
+            <ArrowUp v-else-if="task.type === 'upload'" :size="'0.75rem'" />
+            <ArrowDown v-else :size="'0.75rem'" />
+          </span>
           <span
             class="task-name"
             :class="{ clickable: task.files.length > 0 }"
@@ -100,7 +104,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed } from 'vue'
-import { X, Pause, Play, ArrowUp, ArrowDown, Check, RotateCcw, BrushCleaning, ChevronUp, ChevronDown } from '@lucide/vue'
+import { X, Pause, Play, ArrowUp, ArrowDown, ArrowLeftRight, Check, RotateCcw, BrushCleaning, ChevronUp, ChevronDown } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import type { TransferTaskUI } from '../stores/panelStore'
 

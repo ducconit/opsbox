@@ -89,6 +89,9 @@
       <MenuItem v-if="canBroadcast" @click="toggleBroadcastTarget">
         {{ isBroadcastTarget ? t('tab.unbroadcast') : t('tab.broadcast') }}
       </MenuItem>
+      <MenuItem v-if="canPopout" @click="onPopoutWindow">
+        {{ t('tab.popoutWindow') }}
+      </MenuItem>
       <!-- Tab-management items collapsed into a "标签" submenu to keep the
            top-level menu short; hidden entirely when every child is hidden. -->
       <MenuSubmenu v-if="hasTabMenu" :label="t('tab.tabMenu')">
@@ -184,6 +187,8 @@ import MenuSubmenu from './MenuSubmenu.vue'
 import { getSessionRecorder, maybeWarnSensitive } from '../services/terminalRecorder'
 import { getManagedTerminal } from '../services/terminalManager'
 import { Clipboard } from '@wailsio/runtime'
+import { IsPopoutSupported } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { isWebServerMode } from '../services/webSftpBridge'
 import { isMobilePlatform } from '../utils/platform'
 import { SquareTerminal, FolderUp, X, ArrowDownUp, Lock, Radio } from '@lucide/vue'
 
@@ -370,6 +375,18 @@ const supportsOutputLog = computed(() => {
 const canDuplicate = computed(() => {
   const type = props.tab.type
   return type === 'terminal' || type === 'sftp' || type === 'database' || type === 'mongodb' || type === 'redis' || type === 'elasticsearch' || type === 'k8s'
+})
+
+const popoutSupported = ref(false)
+Promise.all([isWebServerMode(), IsPopoutSupported().catch(() => false)])
+  .then(([web, desktopPopout]) => { popoutSupported.value = !web && !!desktopPopout })
+  .catch(() => {})
+
+const canPopout = computed(() => {
+  if (!popoutSupported.value || isMobilePlatform()) return false
+  if (props.tab.type !== 'terminal' && props.tab.type !== 'sftp') return false
+  if (!('panelId' in props.tab)) return false
+  return !!panelStore.getPanel(props.tab.panelId)?.sessionId
 })
 
 // Channel clone (issue #983): SSH terminal tabs with a live session — the
@@ -659,6 +676,11 @@ function openTerminal() {
     window.dispatchEvent(new CustomEvent('app:connect-terminal', { detail: { ...panel, config: asSshTerminalConfig(panel.config) } }))
   }
   closeContextMenu()
+}
+
+function onPopoutWindow() {
+  closeContextMenu()
+  window.dispatchEvent(new CustomEvent('app:popout-tab', { detail: { tabId: props.tab.id } }))
 }
 
 function locateHost() {

@@ -7,13 +7,18 @@ import { setActivePinia, createPinia } from 'pinia'
 const { runtimeState } = vi.hoisted(() => ({
   runtimeState: {
     dataHandler: null as null | ((ev: any) => void),
+    statusHandler: null as null | ((ev: any) => void),
   },
 }))
 vi.mock('@wailsio/runtime', () => ({
   Events: {
     On: vi.fn((name: string, handler: (ev: any) => void) => {
       if (name === 'session:data') runtimeState.dataHandler = handler
-      return () => { if (name === 'session:data') runtimeState.dataHandler = null }
+      if (name === 'session:status') runtimeState.statusHandler = handler
+      return () => {
+        if (name === 'session:data') runtimeState.dataHandler = null
+        if (name === 'session:status') runtimeState.statusHandler = null
+      }
     }),
     Off: vi.fn(),
   },
@@ -198,5 +203,37 @@ describe('sessionStore zmodem cancel window', () => {
     emitData('s-expire', 'prompt')
     expect(sessions.getChunkCount('s-expire')).toBe(1)
     expect(sessions.getDataFromChunk('s-expire', 0)).toBe('prompt')
+  })
+})
+
+describe('sessionStore popout suspend/resume', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('drops buffer and ignores events while suspended, then resumes ingestion cleanly', () => {
+    const sessions = useSessionStore()
+    const id = 'popout-sess-1'
+    sessions.initSession(id)
+    runtimeState.statusHandler?.({ data: { id, status: 'connected' } })
+    runtimeState.dataHandler?.({ data: { id, data: '\x1b[32mok\x1b[0m\r\n' } })
+    expect(sessions.getData(id)).toContain('ok')
+    expect(sessions.getStatus(id)).toBe('connected')
+
+    sessions.suspendSession(id)
+    expect(sessions.getData(id)).toBe('')
+    expect(sessions.getStatus(id)).toBe('disconnected')
+
+    runtimeState.statusHandler?.({ data: { id, status: 'connected' } })
+    runtimeState.dataHandler?.({ data: { id, data: 'background-noise' } })
+    expect(sessions.getData(id)).toBe('')
+    expect(sessions.getChunkCount(id)).toBe(0)
+
+    sessions.resumeSession(id)
+    sessions.initSession(id)
+    sessions.appendData(id, '\x1b[32mok\x1b[0m\r\n')
+    runtimeState.statusHandler?.({ data: { id, status: 'connected' } })
+    expect(sessions.getData(id)).toBe('\x1b[32mok\x1b[0m\r\n')
+    expect(sessions.getStatus(id)).toBe('connected')
   })
 })

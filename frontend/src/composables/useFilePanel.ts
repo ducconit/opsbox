@@ -4,7 +4,7 @@ import { useI18n } from '../i18n'
 import { msg } from '../services/message'
 import {
   SftpCopy, SftpMove, SftpRename, SftpRemove, SftpMakeDir, SftpPutContent,
-  SftpPut, SftpGet, SftpChmod, SftpSymlink,
+  SftpPut, SftpGet, SftpChmod, SftpSymlink, SftpCrossTransfer,
   SftpLocalCopy, SftpLocalMove, SftpLocalRename, SftpLocalRemove, SftpLocalMkdir, SftpLocalPutContent,
   SftpCancelTransfer, SftpPauseTransfer, SftpResumeTransfer,
   SftpRetryTransfer, SftpDismissTransfer, SftpListLocal,
@@ -315,6 +315,70 @@ export function createSendToOther(opts: {
   }
 }
 
+// --- Shared remote clipboard & cross-VPS streaming transfer ------------------
+
+export interface RemoteClipboardItem {
+  name: string
+  isDir: boolean
+}
+
+export interface RemoteClipboard {
+  sourceSessionId: string
+  items: RemoteClipboardItem[]
+  sourceDir: string
+  mode: 'copy' | 'cut'
+}
+
+const sharedRemoteClipboard = ref<RemoteClipboard | null>(null)
+
+export function resetSharedRemoteClipboard() {
+  sharedRemoteClipboard.value = null
+}
+
+/** Streams files/directories directly between two live remote sessions without
+ *  touching local disk (via Go `SftpCrossTransfer`), resolving target filename
+ *  conflicts interactively first. */
+export async function transferRemoteToRemote(opts: {
+  sourceSessionId: string
+  sourceDir: string
+  targetSessionId: string
+  targetDir: string
+  targetFiles: FileItem[]
+  items: Array<{ name: string; isDir: boolean }>
+  removeSource: boolean
+  conflicts: ConflictDialog
+}): Promise<{ queued: number; failed: string[]; cancelled: boolean }> {
+  const { sourceSessionId, sourceDir, targetSessionId, targetDir, targetFiles, items, removeSource, conflicts } = opts
+  const validItems = items.filter(i => i.name !== '..')
+  if (!validItems.length) return { queued: 0, failed: [], cancelled: false }
+
+  const existingNames = targetFiles.map(f => f.name)
+  const action = await conflicts.resolveConflicts(
+    validItems.map(i => i.name),
+    existingNames,
+  )
+  if (action === 'cancel') return { queued: 0, failed: [], cancelled: true }
+
+  let queued = 0
+  const failed: string[] = []
+  for (const item of validItems) {
+    let resolvedName = item.name
+    if (action === 'rename' && existingNames.includes(item.name)) {
+      resolvedName = autoRename(item.name, existingNames)
+    }
+    existingNames.push(resolvedName)
+    const srcPath = joinPath(sourceDir, item.name)
+    const dstPath = joinPath(targetDir, resolvedName)
+    try {
+      await SftpCrossTransfer(sourceSessionId, srcPath, targetSessionId, dstPath, item.isDir, removeSource)
+      queued++
+    } catch (e: any) {
+      failed.push(item.name + ': ' + (e?.toString?.() || 'unknown'))
+    }
+  }
+  return { queued, failed, cancelled: false }
+}
+
 // --- The panel composable ---------------------------------------------------
 
 export interface FilePanelOptions {
@@ -350,28 +414,46 @@ export function useFilePanel(opts: FilePanelOptions) {
   const localStateStore = useLocalStateStore()
   const settingsStore = useSettingsStore()
 
-  // --- Remote clipboard (copy / cut / paste) ---
+  // --- Clipboard (copy / cut / paste) ---
+  // Remote panels share `sharedRemoteClipboard` across tabs/sidebars so users
+  // can copy on VPS A and paste onto VPS B; local panels keep a private clipboard.
+  const localClipboard = ref<RemoteClipboard | null>(null)
+  const clipboard = opts.bookmarkMode === 'remote' ? sharedRemoteClipboard : localClipboard
 
-  interface Clipboard {
-    items: string[]
-    sourceDir: string
-    mode: 'copy' | 'cut'
-  }
-  const clipboard = ref<Clipboard | null>(null)
-  const cutItemNames = computed(() =>
-    clipboard.value?.mode === 'cut' ? clipboard.value.items : []
-  )
+  const cutItemNames = computed(() => {
+    const cb = clipboard.value
+    if (!cb || cb.mode !== 'cut') return []
+    const id = sid()
+    if (opts.bookmarkMode === 'remote') {
+      if (!id || cb.sourceSessionId !== id || cb.sourceDir !== cwd.value) return []
+    } else if (cb.sourceDir !== cwd.value) {
+      return []
+    }
+    return cb.items.map(i => i.name)
+  })
   const clipboardCount = computed(() => clipboard.value?.items.length ?? 0)
   const pasteLoading = ref(false)
   let pasteCancelled = false
 
   function onCopyToClipboard(items: FileItem[]) {
-    clipboard.value = { items: items.map(i => i.name), sourceDir: cwd.value, mode: 'copy' }
+    const id = sid() || ''
+    clipboard.value = {
+      sourceSessionId: id,
+      items: items.map(i => ({ name: i.name, isDir: !!i.isDir })),
+      sourceDir: cwd.value,
+      mode: 'copy',
+    }
     msg.success(t('sftp.copy'))
   }
 
   function onCutToClipboard(items: FileItem[]) {
-    clipboard.value = { items: items.map(i => i.name), sourceDir: cwd.value, mode: 'cut' }
+    const id = sid() || ''
+    clipboard.value = {
+      sourceSessionId: id,
+      items: items.map(i => ({ name: i.name, isDir: !!i.isDir })),
+      sourceDir: cwd.value,
+      mode: 'cut',
+    }
     msg.success(t('sftp.cut'))
   }
 
@@ -387,10 +469,37 @@ export function useFilePanel(opts: FilePanelOptions) {
   async function onPaste() {
     const id = sid()
     if (!id || !clipboard.value) return
-    const { items, sourceDir, mode } = clipboard.value
+    const { sourceSessionId, items, sourceDir, mode } = clipboard.value
     pasteCancelled = false
     pasteLoading.value = true
     const targetDir = cwd.value
+
+    // Cross-VPS streaming paste when source remote session differs from target.
+    if (opts.bookmarkMode === 'remote' && sourceSessionId && sourceSessionId !== id) {
+      try {
+        const res = await transferRemoteToRemote({
+          sourceSessionId,
+          sourceDir,
+          targetSessionId: id,
+          targetDir,
+          targetFiles: files.value,
+          items,
+          removeSource: mode === 'cut',
+          conflicts,
+        })
+        if (!res.cancelled) {
+          if (res.failed.length > 0) {
+            msg.error(`Copied/Moved ${res.queued}/${items.length}, ${res.failed.length} failed`)
+          } else if (res.queued > 0) {
+            msg.success(t('sftp.crossTransferStarted', { count: res.queued }))
+          }
+          clipboard.value = null
+        }
+      } finally {
+        pasteLoading.value = false
+      }
+      return
+    }
 
     // Cut to same directory: error immediately, no conflict dialog
     if (mode === 'cut' && sourceDir === targetDir) {
@@ -400,7 +509,7 @@ export function useFilePanel(opts: FilePanelOptions) {
     }
 
     const existingNames = files.value.map(f => f.name)
-    const clashes = items.filter(name => existingNames.includes(name))
+    const clashes = items.filter(it => existingNames.includes(it.name)).map(it => it.name)
     let resolveAction: 'overwrite' | 'rename' | 'cancel' = 'rename'
     if (clashes.length > 0) {
       resolveAction = await conflicts.showConflictDialog(clashes)
@@ -410,7 +519,8 @@ export function useFilePanel(opts: FilePanelOptions) {
     let success = 0
     const failed: string[] = []
 
-    for (const name of items) {
+    for (const item of items) {
+      const name = item.name
       if (pasteCancelled) break
       const source = joinPath(sourceDir, name)
       const target = joinPath(targetDir, name)
@@ -772,6 +882,21 @@ export function useFilePanel(opts: FilePanelOptions) {
   async function onRetryTransfer(task: TransferTaskUI) {
     const id = sid()
     if (!id) return
+    if (task.type === 'cross' && task.srcSessionId) {
+      try {
+        await SftpCrossTransfer(
+          task.srcSessionId,
+          task.localPath,
+          task.dstSessionId || id,
+          task.remotePath,
+          task.fileCount > 0,
+          !!task.removeSource,
+        )
+      } catch (e) {
+        console.error('retry cross transfer:', e)
+      }
+      return
+    }
     const spec = {
       type: task.type,
       localPath: task.localPath,
@@ -917,6 +1042,14 @@ export function useFileListing(opts: {
     dirIndex.value = dirStack.value.length - 1
   }
 
+  function resetHistory() {
+    version++
+    dirStack.value = []
+    dirIndex.value = -1
+    cwd.value = ''
+    files.value = []
+  }
+
   /** Shared load core of onRefresh/onNavigate. `dir` is the list/change target,
    *  `cwdFallback` keeps the old cwd when the backend returns no directory, and
    *  `push` records the result in the history stack. Returns true only when
@@ -987,7 +1120,7 @@ export function useFileListing(opts: {
 
   return {
     cwd, files, loading, onRefresh, onNavigate, onCancelLoad,
-    canBack, canForward, onBack, onForward, onUp,
+    canBack, canForward, onBack, onForward, onUp, resetHistory,
   }
 }
 

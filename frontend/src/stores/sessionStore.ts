@@ -67,6 +67,7 @@ const sessionState = reactive<{
 }>({
   sessions: new Map()
 })
+const suspendedSessionIds = new Set<string>()
 
 // Module-level un-subscribers for session:status / session:data listeners.
 // Tracked at module scope so HMR re-imports can detach the previous listener
@@ -75,7 +76,8 @@ let unsubSessionStatus: (() => void) | null = null
 let unsubSessionData: (() => void) | null = null
 
 // Register event listeners once at module level
-unsubSessionStatus =Events.On('session:status', (ev) => { const payload: { id: string; status: SessionStatus; remoteOS?: string } = ev.data; 
+unsubSessionStatus =Events.On('session:status', (ev) => { const payload: { id: string; status: SessionStatus; remoteOS?: string } = ev.data;
+  if (suspendedSessionIds.has(payload.id)) return
   let s = sessionState.sessions.get(payload.id)
   if (!s) {
     s = { id: payload.id, status: 'connecting', data: [], seq: 0, bytes: 0 }
@@ -88,6 +90,7 @@ unsubSessionStatus =Events.On('session:status', (ev) => { const payload: { id: s
  })
 
 unsubSessionData =Events.On('session:data', (ev) => { const payload: { id: string; data: string } = ev.data;
+  if (suspendedSessionIds.has(payload.id)) return
   // Chunks arriving inside a zmodem cancel window are residual binary
   // garbage from the aborted transfer (the backend has already left binary
   // mode, so the bytes take the text path). They are swallowed from live
@@ -212,6 +215,15 @@ export const useSessionStore = defineStore('session', () => {
     sessionState.sessions.delete(id)
   }
 
+  function suspendSession(id: string) {
+    suspendedSessionIds.add(id)
+    removeSession(id)
+  }
+
+  function resumeSession(id: string) {
+    suspendedSessionIds.delete(id)
+  }
+
   return {
     sessions: sessionState.sessions,
     initSession,
@@ -223,6 +235,8 @@ export const useSessionStore = defineStore('session', () => {
     getChunkCount,
     getDataFromChunk,
     clearData,
-    removeSession
+    removeSession,
+    suspendSession,
+    resumeSession
   }
 })

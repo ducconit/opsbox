@@ -23,6 +23,9 @@ export interface Panel {
   // the "open SFTP" context menu, or the sidebar's current directory via
   // "open standalone tab"). Consumed once by the tab content on first load.
   initialPath?: string
+  // Optional pre-selected left-pane remote session id/title for Dual-VPS SFTP tabs.
+  initialLeftSessionId?: string
+  initialLeftTitle?: string
 }
 
 export interface PanelLayout {

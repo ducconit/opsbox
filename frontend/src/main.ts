@@ -5,19 +5,25 @@ import 'element-plus/dist/index.css'
 import '@fontsource-variable/jetbrains-mono'
 import { ElDialog } from 'element-plus'
 import App from './App.vue'
+import PopoutApp from './components/PopoutApp.vue'
 import './style.css'
 import { Window } from '@wailsio/runtime'
 import { useSettingsStore } from './stores/settingsStore'
 import { setLocale } from './i18n'
 
-Window.SetTitle('OpsBox')
+const popoutWindowId = new URLSearchParams(window.location.search).get('popout')
+if (!popoutWindowId) {
+  Window.SetTitle('OpsBox')
+}
 
 // Set ElDialog draggable by default
 if (ElDialog.props) {
   ElDialog.props.draggable = { type: Boolean, default: true }
 }
 
-const app = createApp(App)
+const app = popoutWindowId
+  ? createApp(PopoutApp, { windowId: popoutWindowId })
+  : createApp(App)
 const pinia = createPinia()
 app.use(pinia)
 app.use(ElementPlus)

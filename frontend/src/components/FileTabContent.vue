@@ -8,10 +8,28 @@
         @dragleave="onDragLeave('local')"
         @drop.capture="onDropLocal"
       >
+        <div class="pane-source-bar">
+          <el-select
+            :model-value="leftSourceKey"
+            size="small"
+            class="pane-source-select"
+            :loading="leftRemoteConnecting"
+            :placeholder="t('sftp.selectSource')"
+            @change="onSelectLeftSource"
+          >
+            <el-option
+              v-for="opt in leftSourceOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </div>
         <div v-if="dragOverLocal" class="drop-overlay">
           <span>{{ t('sftp.dropHere') }}</span>
         </div>
         <FileList
+          v-if="!leftIsRemote"
           mode="local"
           breadcrumb-mode="local"
           :breadcrumb-path="localCwd"
@@ -49,6 +67,50 @@
           @remove-bookmark="onLocalRemoveBookmark"
           toolbar-layout="flat"
         />
+        <FileList
+          v-else
+          mode="remote"
+          breadcrumb-mode="remote"
+          :breadcrumb-path="leftRemoteCwd"
+          :breadcrumb-saved-paths="settingsStore.sftpBookmarks.remotePaths"
+          :files="leftRemoteFiles"
+          :loading="loadingLeftRemote || leftRemoteConnecting"
+          :paste-loading="pasteLoadingLeftRemote"
+          :cut-item-names="leftRemoteCutItemNames"
+          :clipboard-count="leftRemoteClipboardCount"
+          :clipboard-mode="leftRemoteClipboard?.mode"
+          :can-back="leftRemoteCanBack"
+          :can-forward="leftRemoteCanForward"
+          :supports-symlink="leftRemoteSupportsSymlink"
+          :send-to-other-label="t('sftp.sendToRemote')"
+          @back="onLeftRemoteBack"
+          @forward="onLeftRemoteForward"
+          @up="onLeftRemoteUp"
+          @navigate="onLeftRemoteNavigate"
+          @send-to-other="onSendToRemote"
+          @rename="onLeftRemoteRename"
+          @delete="onLeftRemoteDelete"
+          @refresh="onRefreshLeftRemote"
+          @mkdir="onLeftRemoteMkdir"
+          @symlink="onLeftRemoteSymlink"
+          @chmod="(item: FileItem) => onChmod(item, 'leftRemote')"
+          @upload="onLeftRemoteUpload"
+          @download-to="onLeftRemoteDownloadTo"
+          @edit="onLeftRemoteEditFile"
+          @edit-external="onLeftRemoteEditExternal"
+          @open-with-system="onLeftRemoteOpenWithSystem"
+          @new-file="onLeftRemoteNewFile"
+          @copy-to-clipboard="onLeftRemoteCopyToClipboard"
+          @cut-to-clipboard="onLeftRemoteCutToClipboard"
+          @paste="onLeftRemotePaste"
+          @clear-clipboard="onLeftRemoteClearClipboard"
+          @cancel-paste="onLeftRemoteCancelPaste"
+          @open="onLeftRemoteEditFile"
+          @cancel-load="onCancelLoadLeftRemote"
+          @save-bookmark="onLeftRemoteSaveBookmark"
+          @remove-bookmark="onLeftRemoteRemoveBookmark"
+          toolbar-layout="flat"
+        />
       </div>
       <div
         class="remote-pane"
@@ -59,6 +121,9 @@
         @dragleave="onDragLeave('remote')"
         @drop.capture="onDropRemote"
       >
+        <div class="pane-source-bar">
+          <span class="pane-source-title">{{ panel?.title || t('sftp.remote') }}</span>
+        </div>
         <div v-if="dragOverRemote" class="drop-overlay">
           <span>{{ t('sftp.dropHere') }}</span>
         </div>
@@ -80,6 +145,7 @@
           @up="onRemoteUp"
           @navigate="onRemoteNavigate"
           @send-to-other="onSendToLocal"
+          :send-to-other-label="leftIsRemote ? t('sftp.sendToRemote') : undefined"
           @rename="onRename"
           @delete="onDelete"
           @refresh="onRefreshRemote"
@@ -151,7 +217,7 @@
     <FileEditorDialog
       ref="fileEditorRef"
       v-model:visible="editorVisible"
-      :session-id="panel?.sessionId"
+      :session-id="activeEditorSessionId || undefined"
       :mode="editorMode"
       @saved="onEditorSaved"
     />
@@ -171,6 +237,8 @@ import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watc
 
 import { msg } from '../services/message'
 import { usePanelStore } from '../stores/panelStore'
+import { useSessionStore } from '../stores/sessionStore'
+import { useCompanionStore } from '../stores/companionStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useI18n } from '../i18n'
 import {
@@ -190,10 +258,10 @@ import type { FileItem } from './FileList.vue'
 import {
   useFilePanel, useConflictDialog, useFileDialogs, useFileListing, useChmodDialog,
   useEditorBridge, useNativeFileDrop, remoteFileOps, localFileOps, createSendToOther,
-  resolveRemoteTarget, resolveLocalTarget, joinPath,
+  transferRemoteToRemote, resolveRemoteTarget, resolveLocalTarget, joinPath,
 } from '../composables/useFilePanel'
 import { reconnectFileTransferPanel, isPanelReconnecting } from '../composables/usePanelReconnect'
-import { isConnectionLostError, supportsRemoteSymlink } from '../utils/fileTransferUtils'
+import { isConnectionLostError, supportsRemoteSymlink, fileTransferDisabled } from '../utils/fileTransferUtils'
 import { bindExtEditUploadedToast } from '../composables/useFilePanel'
 import { Events } from '@wailsio/runtime'
 import { watchNewTransferTasks } from '../composables/useTransferTasks'
@@ -204,6 +272,8 @@ const props = defineProps<{
 }>()
 
 const panelStore = usePanelStore()
+const sessionStore = useSessionStore()
+const companionStore = useCompanionStore()
 const settingsStore = useSettingsStore()
 const transferTasks = panelStore.getTransferTasks(props.panelId)
 const transferHeight = ref(130)
@@ -213,10 +283,60 @@ const panel = computed(() => panelStore.getPanel(props.panelId))
 // "New link" exists only for backends with link semantics (SFTP/SCP/WSL).
 const remoteSupportsSymlink = computed(() => supportsRemoteSymlink(panel.value?.config ?? undefined))
 
+// ── Dual-source left pane (Local OR another live SSH/SFTP session) ──
+const leftSourceKey = ref<string>('local')
+const leftRemoteSessionId = ref<string | null>(null)
+const leftRemoteConnecting = ref(false)
+const customLeftOption = ref<{ value: string; label: string; sessionId: string } | null>(null)
+const leftIsRemote = computed(() => leftSourceKey.value !== 'local' && !!leftRemoteSessionId.value)
+const leftSourceOptions = computed(() => {
+  const rightSid = panel.value?.sessionId
+  const opts: Array<{ value: string; label: string; sessionId?: string }> = [
+    { value: 'local', label: t('sftp.sourceLocal') },
+  ]
+  for (const [pid, p] of panelStore.panels) {
+    if (pid === props.panelId) continue
+    if (p.type === 'sftp' && p.sessionId && p.sessionId !== rightSid) {
+      const st = sessionStore.getStatus(p.sessionId)
+      if (st !== 'disconnected' && st !== 'error') {
+        opts.push({ value: `sftp:${p.sessionId}`, label: p.title, sessionId: p.sessionId })
+      }
+    } else if (p.type === 'ssh' && p.sessionId && !fileTransferDisabled(p.config)) {
+      const st = sessionStore.getStatus(p.sessionId)
+      if (st === 'connected') {
+        const compSid = companionStore.entries[pid]?.sftpSessionId
+        if (compSid && compSid === rightSid) continue
+        opts.push({ value: `ssh:${pid}`, label: p.title, sessionId: compSid })
+      }
+    }
+  }
+  const custom = customLeftOption.value
+  if (custom && custom.sessionId !== rightSid && !opts.some(o => o.sessionId === custom.sessionId)) {
+    opts.push(custom)
+  }
+  return opts
+})
+const leftRemoteSupportsSymlink = computed(() => {
+  if (!leftIsRemote.value) return false
+  if (leftSourceKey.value.startsWith('ssh:')) {
+    const pid = leftSourceKey.value.slice(4)
+    return supportsRemoteSymlink(panelStore.getPanel(pid)?.config ?? undefined)
+  }
+  const sid = leftRemoteSessionId.value
+  for (const [, p] of panelStore.panels) {
+    if (p.sessionId === sid) return supportsRemoteSymlink(p.config ?? undefined)
+  }
+  return true
+})
+const editorTargetSide = ref<'local' | 'leftRemote' | 'right'>('right')
+const activeEditorSessionId = computed(() =>
+  editorTargetSide.value === 'leftRemote' ? leftRemoteSessionId.value : panel.value?.sessionId
+)
+
 const localDrives = ref<string[]>([])
 const dragOverLocal = ref(false)
 const dragOverRemote = ref(false)
-const dragSource = ref<'local' | 'remote' | null>(null)
+const dragSource = ref<'left' | 'right' | null>(null)
 let dragEnterLocalCount = 0
 let dragEnterRemoteCount = 0
 
@@ -228,20 +348,32 @@ const remoteDropId = (crypto.randomUUID?.() ||
 
 // Editor dialog (shared FileEditorDialog with CodeMirror)
 const editor = useEditorBridge({
-  saved: () => (editorMode.value === 'local' ? onRefreshLocal('') : onRefreshRemote('')),
+  saved: () => {
+    if (editorMode.value === 'local') return onRefreshLocal('')
+    if (editorTargetSide.value === 'leftRemote') return onRefreshLeftRemote('')
+    return onRefreshRemote('')
+  },
 })
 const { editorVisible, editorMode, fileEditorRef, onEditorSaved } = editor
 
 // Change-permission dialog state (rendered by the shared FileChmodDialog).
+let chmodRefreshSide: 'remote' | 'leftRemote' = 'remote'
 const chmod = useChmodDialog({
   target: (item, ctx) => {
+    const pane = (ctx as 'local' | 'remote' | 'leftRemote' | undefined) ?? 'remote'
+    if (pane === 'leftRemote') {
+      chmodRefreshSide = 'leftRemote'
+      const sid = leftRemoteSessionId.value
+      if (!sid) return null
+      return { sid, path: joinPath(leftRemoteCwd.value, item.name) }
+    }
+    chmodRefreshSide = 'remote'
     const sid = panel.value?.sessionId
     if (!sid) return null
-    const pane = (ctx as 'local' | 'remote' | undefined) ?? 'remote'
     const baseDir = pane === 'local' ? localCwd.value : cwd.value
     return { sid, path: joinPath(baseDir, item.name) }
   },
-  refresh: () => onRefreshRemote(''),
+  refresh: () => (chmodRefreshSide === 'leftRemote' ? onRefreshLeftRemote('') : onRefreshRemote('')),
 })
 const { chmodVisible, chmodItem, onChmod, onChmodConfirm } = chmod
 
@@ -283,6 +415,20 @@ const localListing = useFileListing({
     } catch {}
   },
 })
+const leftRemoteListing = useFileListing({
+  sid: () => leftRemoteSessionId.value ?? undefined,
+  list: SftpListRemote,
+  changeDir: SftpChangeRemoteDir,
+  resolveTarget: resolveRemoteTarget,
+})
+const {
+  cwd: leftRemoteCwd, files: leftRemoteFiles, loading: loadingLeftRemote,
+  onRefresh: onRefreshLeftRemote, onNavigate: onLeftRemoteNavigate, onCancelLoad: onCancelLoadLeftRemote,
+  canBack: leftRemoteCanBack, canForward: leftRemoteCanForward,
+  onBack: onLeftRemoteBack, onForward: onLeftRemoteForward, onUp: onLeftRemoteUp,
+  resetHistory: resetLeftRemoteHistory,
+} = leftRemoteListing
+
 const {
   cwd, files: remoteFiles, loading: loadingRemote,
   onRefresh: onRefreshRemote, onNavigate: onRemoteNavigate, onCancelLoad: onCancelLoadRemote,
@@ -340,13 +486,33 @@ const remotePanel = useFilePanel({
   conflicts,
   dialogs: fileDialogs,
   transferTasks: () => transferTasks,
-  openEditor: (path, title) => fileEditorRef.value?.open(path, title, 'remote') ?? Promise.resolve(),
+  openEditor: (path, title) => {
+    editorTargetSide.value = 'right'
+    return fileEditorRef.value?.open(path, title, 'remote') ?? Promise.resolve()
+  },
   openExternal: (sid, path, cmd) => SftpOpenExternalEditor(sid, path, cmd),
   openWithSystem: (sid, path) => SftpOpenWithSystem(sid, path),
   bookmarkMode: 'remote',
   // Upload/download pickers open at the local pane's directory, so the two
   // halves of the tab stay in step.
   localCwd: () => localListing.cwd.value,
+})
+const leftRemotePanel = useFilePanel({
+  sid: () => leftRemoteSessionId.value ?? undefined,
+  cwd: leftRemoteListing.cwd,
+  files: leftRemoteListing.files,
+  refresh: () => onRefreshLeftRemote(),
+  ops: remoteFileOps,
+  conflicts,
+  dialogs: fileDialogs,
+  transferTasks: () => transferTasks,
+  openEditor: (path, title) => {
+    editorTargetSide.value = 'leftRemote'
+    return fileEditorRef.value?.open(path, title, 'remote') ?? Promise.resolve()
+  },
+  openExternal: (sid, path, cmd) => SftpOpenExternalEditor(sid, path, cmd),
+  openWithSystem: (sid, path) => SftpOpenWithSystem(sid, path),
+  bookmarkMode: 'remote',
 })
 const localPanel = useFilePanel({
   sid: () => panel.value?.sessionId,
@@ -357,7 +523,10 @@ const localPanel = useFilePanel({
   conflicts,
   dialogs: fileDialogs,
   transferTasks: () => transferTasks,
-  openEditor: (path, title) => fileEditorRef.value?.open(path, title, 'local') ?? Promise.resolve(),
+  openEditor: (path, title) => {
+    editorTargetSide.value = 'local'
+    return fileEditorRef.value?.open(path, title, 'local') ?? Promise.resolve()
+  },
   openExternal: (_sid, path, cmd) => OpenExternalEditorLocal(path, cmd),
   openWithSystem: (_sid, path) => OpenWithSystemLocal(path),
   bookmarkMode: 'local',
@@ -372,6 +541,18 @@ const {
   onSaveBookmark, onRemoveBookmark,
   uploadPaths,
 } = remotePanel
+const {
+  clipboard: leftRemoteClipboard, cutItemNames: leftRemoteCutItemNames,
+  clipboardCount: leftRemoteClipboardCount, pasteLoading: pasteLoadingLeftRemote,
+  onCopyToClipboard: onLeftRemoteCopyToClipboard, onCutToClipboard: onLeftRemoteCutToClipboard,
+  onClearClipboard: onLeftRemoteClearClipboard, onCancelPaste: onLeftRemoteCancelPaste,
+  onPaste: onLeftRemotePaste, onRename: onLeftRemoteRename, onDelete: onLeftRemoteDelete,
+  onMkdir: onLeftRemoteMkdir, onNewFile: onLeftRemoteNewFile, onSymlink: onLeftRemoteSymlink,
+  onUpload: onLeftRemoteUpload, onDownloadTo: onLeftRemoteDownloadTo,
+  onEditFile: onLeftRemoteEditFile, onEditExternal: onLeftRemoteEditExternal,
+  onOpenWithSystem: onLeftRemoteOpenWithSystem,
+  onSaveBookmark: onLeftRemoteSaveBookmark, onRemoveBookmark: onLeftRemoteRemoveBookmark,
+} = leftRemotePanel
 const {
   clipboard: localClipboard, cutItemNames: localCutItemNames,
   clipboardCount: localClipboardCount, pasteLoading: pasteLoadingLocal,
@@ -412,6 +593,10 @@ onMounted(async () => {
       } else if (payload.status === 'disconnected') {
         markTransferTasksDisconnected()
       }
+    } else if (leftIsRemote.value && payload.id === leftRemoteSessionId.value) {
+      if (payload.status === 'error' || payload.status === 'disconnected') {
+        markTransferTasksDisconnected()
+      }
     }
    })
 
@@ -438,8 +623,70 @@ onMounted(async () => {
   // before the listener registered). The initial load is resumed from the
   // sessionId watch when the panel binds its session id (S3 connects so fast that
   // 'connected' can fire before that binding).
+  bindPaneDragListeners()
   await probeConnectAndLoad()
+
+  const initLeftSid = panel.value?.initialLeftSessionId
+  const initLeftTitle = panel.value?.initialLeftTitle
+  if (initLeftSid && panel.value) {
+    const match = leftSourceOptions.value.find(o => o.sessionId === initLeftSid)
+    if (match) {
+      await onSelectLeftSource(match.value)
+    } else if (initLeftSid !== panel.value?.sessionId) {
+      const val = `sftp:${initLeftSid}`
+      customLeftOption.value = { value: val, label: initLeftTitle || initLeftSid, sessionId: initLeftSid }
+      resetLeftRemoteHistory()
+      leftSourceKey.value = val
+      leftRemoteSessionId.value = initLeftSid
+      await onRefreshLeftRemote('')
+    }
+  }
 })
+
+async function onSelectLeftSource(val: string) {
+  leftSourceKey.value = val
+  resetLeftRemoteHistory()
+  if (val === 'local') {
+    leftRemoteSessionId.value = null
+    if (panel.value) {
+      panel.value.initialLeftSessionId = undefined
+      panel.value.initialLeftTitle = undefined
+    }
+    await onRefreshLocal('')
+    return
+  }
+  const opt = leftSourceOptions.value.find(o => o.value === val)
+  if (val.startsWith('sftp:')) {
+    const sid = val.slice(5)
+    leftRemoteSessionId.value = sid
+    if (panel.value) {
+      panel.value.initialLeftSessionId = sid
+      panel.value.initialLeftTitle = opt?.label || panel.value.initialLeftTitle
+    }
+    await onRefreshLeftRemote('')
+    return
+  }
+  if (val.startsWith('ssh:')) {
+    const pid = val.slice(4)
+    leftRemoteConnecting.value = true
+    try {
+      const compSid = await companionStore.ensureSftp(pid)
+      if (leftSourceKey.value !== val) return
+      leftRemoteSessionId.value = compSid
+      if (panel.value) {
+        panel.value.initialLeftSessionId = compSid || undefined
+        panel.value.initialLeftTitle = opt?.label
+      }
+      await onRefreshLeftRemote('')
+    } catch (e: any) {
+      msg.error(e?.toString?.() || t('sftp.connectError'))
+      leftSourceKey.value = 'local'
+      leftRemoteSessionId.value = null
+    } finally {
+      leftRemoteConnecting.value = false
+    }
+  }
+}
 
 // 必须先于 immediate watcher 声明：container-file 的会话绑定发生在挂载前，
 // immediate watcher 会在 setup 期间同步触发并访问本状态。
@@ -471,15 +718,45 @@ let transferRoutingDisposed = false
 // closeTab, when panel.value is already undefined).
 let boundSessionId: string | null = null
 watch(() => panel.value?.sessionId, (sid, oldSid) => {
-  if (oldSid && oldSid !== sid) unregisterTransferRoute(oldSid)
+  if (oldSid && oldSid !== sid) unregisterTransferRoute(oldSid, props.panelId)
   if (!sid) return
   registerTransferRoute(sid, props.panelId, (status, type) => {
     if (transferRoutingDisposed || status !== 'done') return
     if (type === 'download') onRefreshLocal()
-    else onRefreshRemote()
+    else if (type === 'cross' && leftIsRemote.value) {
+      onRefreshRemote()
+      onRefreshLeftRemote()
+    } else onRefreshRemote()
   })
   boundSessionId = sid
 }, { immediate: true })
+
+let boundLeftSessionId: string | null = null
+watch(leftRemoteSessionId, (sid, oldSid) => {
+  if (oldSid && oldSid !== sid && oldSid !== panel.value?.sessionId) {
+    unregisterTransferRoute(oldSid, props.panelId)
+  }
+  boundLeftSessionId = sid ?? null
+  if (!sid || sid === panel.value?.sessionId) return
+  registerTransferRoute(sid, props.panelId, (status, type) => {
+    if (transferRoutingDisposed || status !== 'done') return
+    onRefreshLeftRemote()
+    if (type === 'cross') onRefreshRemote()
+  })
+}, { immediate: true })
+
+watch(() => {
+  const sid = leftRemoteSessionId.value
+  return sid ? sessionStore.getStatus(sid) : null
+}, (st) => {
+  if (leftIsRemote.value && (st === 'disconnected' || st === 'error')) {
+    markTransferTasksDisconnected()
+    resetLeftRemoteHistory()
+    leftSourceKey.value = 'local'
+    leftRemoteSessionId.value = null
+    onRefreshLocal('')
+  }
+})
 
 // A fast-connecting session (e.g. S3) can emit session:status 'connected' before
 // this panel binds its sessionId, so the connected-event handler and a mount-time
@@ -500,32 +777,44 @@ async function probeConnectAndLoad() {
   } catch { /* ignore */ }
 }
 
-onUnmounted(() => {
-  transferRoutingDisposed = true
-  const sid = boundSessionId
-  if (sid) unregisterTransferRoute(sid)
-  panelStore.removeTransferTasks(props.panelId)
-  unsubscribe?.()
-  unsubscribeStatus?.()
-  unsubscribeExt?.()
-  nativeDrop.unbind()
-})
+let paneDragBound = false
 
-// With KeepAlive, only the active instance should listen for global document
-// drag/drop events to avoid cached instances picking up drops from other tabs.
-onActivated(() => {
+function bindPaneDragListeners() {
+  if (paneDragBound) return
+  paneDragBound = true
   document.addEventListener('dragstart', onDragStart)
   document.addEventListener('dragend', clearDragState)
   // OS file drops (resource manager) are delivered by Wails via this event, routed
   // to the drop zone whose id matches, then uploaded by absolute local path.
   nativeDrop.bind()
-})
+}
 
-onDeactivated(() => {
+function unbindPaneDragListeners() {
+  if (!paneDragBound) return
+  paneDragBound = false
   document.removeEventListener('dragstart', onDragStart)
   document.removeEventListener('dragend', clearDragState)
   nativeDrop.unbind()
+}
+
+onUnmounted(() => {
+  transferRoutingDisposed = true
+  const sid = boundSessionId
+  if (sid) unregisterTransferRoute(sid, props.panelId)
+  if (boundLeftSessionId && boundLeftSessionId !== sid) {
+    unregisterTransferRoute(boundLeftSessionId, props.panelId)
+  }
+  panelStore.removeTransferTasks(props.panelId)
+  unsubscribe?.()
+  unsubscribeStatus?.()
+  unsubscribeExt?.()
+  unbindPaneDragListeners()
 })
+
+// With KeepAlive, only the active instance should listen for global document
+// drag/drop events to avoid cached instances picking up drops from other tabs.
+onActivated(bindPaneDragListeners)
+onDeactivated(unbindPaneDragListeners)
 
 async function fetchLocalDrives() {
   const sid = panel.value?.sessionId
@@ -559,7 +848,7 @@ async function doInitialAutoNav() {
 // Send-to-other (context menu) and cross-pane drag-drop share one transfer
 // implementation per direction (see createSendToOther): the source pane
 // provides the files, the target pane receives them.
-const onSendToRemote = createSendToOther({
+const sendLocalToRemote = createSendToOther({
   sid: () => panel.value?.sessionId ?? undefined,
   direction: 'toRemote',
   sourceCwd: localListing.cwd,
@@ -568,7 +857,7 @@ const onSendToRemote = createSendToOther({
   conflicts,
   ops: remoteFileOps,
 })
-const onSendToLocal = createSendToOther({
+const sendRemoteToLocal = createSendToOther({
   sid: () => panel.value?.sessionId ?? undefined,
   direction: 'toLocal',
   sourceCwd: remoteListing.cwd,
@@ -577,6 +866,52 @@ const onSendToLocal = createSendToOther({
   conflicts,
   ops: localFileOps,
 })
+
+async function onSendToRemote(items: FileItem[]) {
+  if (!leftIsRemote.value) {
+    await sendLocalToRemote(items)
+    return
+  }
+  const srcSid = leftRemoteSessionId.value
+  const dstSid = panel.value?.sessionId
+  if (!srcSid || !dstSid) return
+  const res = await transferRemoteToRemote({
+    sourceSessionId: srcSid,
+    sourceDir: leftRemoteCwd.value,
+    targetSessionId: dstSid,
+    targetDir: cwd.value,
+    targetFiles: remoteFiles.value,
+    items: items.map(i => ({ name: i.name, isDir: !!i.isDir })),
+    removeSource: false,
+    conflicts,
+  })
+  if (!res.cancelled && res.failed.length > 0) {
+    msg.error(`Transferred ${res.queued}/${items.length}, ${res.failed.length} failed`)
+  }
+}
+
+async function onSendToLocal(items: FileItem[]) {
+  if (!leftIsRemote.value) {
+    await sendRemoteToLocal(items)
+    return
+  }
+  const srcSid = panel.value?.sessionId
+  const dstSid = leftRemoteSessionId.value
+  if (!srcSid || !dstSid) return
+  const res = await transferRemoteToRemote({
+    sourceSessionId: srcSid,
+    sourceDir: cwd.value,
+    targetSessionId: dstSid,
+    targetDir: leftRemoteCwd.value,
+    targetFiles: leftRemoteFiles.value,
+    items: items.map(i => ({ name: i.name, isDir: !!i.isDir })),
+    removeSource: false,
+    conflicts,
+  })
+  if (!res.cancelled && res.failed.length > 0) {
+    msg.error(`Transferred ${res.queued}/${items.length}, ${res.failed.length} failed`)
+  }
+}
 
 // OS file drops (resource manager / desktop) arrive via Wails v3's native pipe.
 // Wails forwards the absolute local paths, which we upload directly from disk
@@ -600,15 +935,16 @@ function onDragOver(e: DragEvent) {
 function onDragStart(e: DragEvent) {
   const target = e.target as HTMLElement | null
   if (target?.closest('.local-pane')) {
-    dragSource.value = 'local'
+    dragSource.value = 'left'
   } else if (target?.closest('.remote-pane')) {
-    dragSource.value = 'remote'
+    dragSource.value = 'right'
   }
 }
 
 function onDragEnter(mode: 'local' | 'remote') {
+  const side = mode === 'local' ? 'left' : 'right'
   // Internal drag: skip overlay on source pane
-  if (dragSource.value !== null && dragSource.value === mode) return
+  if (dragSource.value !== null && dragSource.value === side) return
   // External drag (from desktop): only show overlay on remote pane
   if (dragSource.value === null && mode === 'local') return
   if (mode === 'local') {
@@ -646,19 +982,26 @@ function clearDragState() {
 
 async function onDropLocal(e: DragEvent) {
   e.preventDefault()
+  const sourceSide = dragSource.value
   clearDragState()
   const data = e.dataTransfer?.getData('application/sftp-file')
   if (!data) return
   try {
     const parsed = JSON.parse(data)
     const items: FileItem[] = parsed.items ? parsed.items : (parsed.name ? [{ name: parsed.name, isDir: !!parsed.isDir }] : [])
-    if (items.length === 0 || parsed.mode !== 'remote') return
+    if (items.length === 0) return
+    if (sourceSide !== null) {
+      if (sourceSide !== 'right') return
+    } else if (parsed.mode !== 'remote') {
+      return
+    }
     await onSendToLocal(items)
   } catch (e) { console.error('onDropLocal:', e) }
 }
 
 async function onDropRemote(e: DragEvent) {
   e.preventDefault()
+  const sourceSide = dragSource.value
   clearDragState()
 
   // OS file drops (resource manager) are handled natively via
@@ -675,7 +1018,12 @@ async function onDropRemote(e: DragEvent) {
   try {
     const parsed = JSON.parse(data)
     const items: FileItem[] = parsed.items ? parsed.items : (parsed.name ? [{ name: parsed.name, isDir: !!parsed.isDir }] : [])
-    if (items.length === 0 || parsed.mode !== 'local') return
+    if (items.length === 0) return
+    if (sourceSide !== null) {
+      if (sourceSide !== 'left') return
+    } else if (parsed.mode !== 'local') {
+      return
+    }
     await onSendToRemote(items)
   } catch (e) { console.error('onDropRemote:', e) }
 }
@@ -710,6 +1058,28 @@ async function onDropRemote(e: DragEvent) {
   border-radius: var(--radius-md);
   background: var(--bg-base);
   position: relative;
+}
+.pane-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.5rem;
+  min-height: 2rem;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.pane-source-select {
+  width: 100%;
+  max-width: 16rem;
+}
+.pane-source-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .drop-overlay {
   position: absolute;

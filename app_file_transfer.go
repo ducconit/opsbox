@@ -343,6 +343,9 @@ func (a *App) SftpGet(sessionID, remotePath, localPath string, recursive bool) (
 }
 
 func (a *App) SftpCancelTransfer(sessionID, taskID string) error {
+	if handled, err := a.handleCrossTransferControl(taskID, "cancel"); handled {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -351,6 +354,9 @@ func (a *App) SftpCancelTransfer(sessionID, taskID string) error {
 }
 
 func (a *App) SftpPauseTransfer(sessionID, taskID string) error {
+	if handled, err := a.handleCrossTransferControl(taskID, "pause"); handled {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -359,6 +365,9 @@ func (a *App) SftpPauseTransfer(sessionID, taskID string) error {
 }
 
 func (a *App) SftpResumeTransfer(sessionID, taskID string) error {
+	if handled, err := a.handleCrossTransferControl(taskID, "resume"); handled {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err

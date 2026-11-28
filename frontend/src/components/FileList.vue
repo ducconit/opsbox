@@ -175,7 +175,7 @@
           <MenuDivider />
           <MenuSubmenu v-if="mode === 'remote' || props.showSendToOther !== false" :label="t('terminal.transfer')">
             <MenuItem v-if="mode === 'remote'" @click="doUpload">{{ t('sftp.upload') }}</MenuItem>
-            <MenuItem v-if="props.showSendToOther !== false" @click="doSendToOther">{{ t(sendToKey) }}</MenuItem>
+            <MenuItem v-if="props.showSendToOther !== false" @click="doSendToOther">{{ sendToLabel }}</MenuItem>
             <MenuItem v-if="mode === 'remote' && !isMobilePlatform()" @click="doDownloadTo">{{ t('sftp.downloadTo') }}</MenuItem>
           </MenuSubmenu>
           <MenuSubmenu :label="t('sftp.copyPathMenu')">
@@ -203,7 +203,7 @@
           <MenuDivider />
           <MenuSubmenu v-if="mode === 'remote' || props.showSendToOther !== false" :label="t('terminal.transfer')">
             <MenuItem v-if="mode === 'remote'" @click="doUpload">{{ t('sftp.upload') }}</MenuItem>
-            <MenuItem v-if="props.showSendToOther !== false" @click="doSendToOther">{{ t(sendToKey) }}</MenuItem>
+            <MenuItem v-if="props.showSendToOther !== false" @click="doSendToOther">{{ sendToLabel }}</MenuItem>
             <MenuItem v-if="mode === 'remote' && !isMobilePlatform()" @click="doDownloadTo">{{ t('sftp.downloadTo') }}</MenuItem>
           </MenuSubmenu>
           <MenuSubmenu :label="t('sftp.copyPathMenu')">
@@ -225,7 +225,7 @@
           <MenuDivider />
           <MenuSubmenu v-if="mode === 'remote' || props.showSendToOther !== false" :label="t('terminal.transfer')">
             <MenuItem v-if="mode === 'remote'" @click="doUpload">{{ t('sftp.upload') }}</MenuItem>
-            <MenuItem v-if="props.showSendToOther !== false" @click="doSendToOther">{{ t(sendToKey) }}</MenuItem>
+            <MenuItem v-if="props.showSendToOther !== false" @click="doSendToOther">{{ sendToLabel }}</MenuItem>
             <MenuItem v-if="mode === 'remote' && !isMobilePlatform()" @click="doDownloadTo">{{ t('sftp.downloadTo') }}</MenuItem>
           </MenuSubmenu>
           <MenuSubmenu :label="t('sftp.copyPathMenu')">
@@ -331,6 +331,8 @@ const props = withDefaults(defineProps<{
    *  Defaults to true: without an explicit default, Vue's Boolean casting
    *  turns the absent prop into false, hiding the entry everywhere. */
   showSendToOther?: boolean
+  /** Optional custom label overriding the default "Send to Local/Remote" label. */
+  sendToOtherLabel?: string
   /** Show the "new link" (symbolic link) entry — only for backends with link semantics. */
   supportsSymlink?: boolean
   /** Show the "copy path to terminal" context-menu entry — sidebar hosts only:
@@ -422,6 +424,7 @@ const moreMenuVisible = ref(false)
 const tableRef = ref<any>(null)
 
 const sendToKey = computed(() => props.mode === 'local' ? 'sftp.sendToRemote' : 'sftp.sendToLocal')
+const sendToLabel = computed(() => props.sendToOtherLabel || t(sendToKey.value))
 const flatToolbar = computed(() => props.toolbarLayout === 'flat')
 // Name column default width: the narrow sidebar (compact layout) uses 2/3 of
 // the dual-pane default so one column doesn't dominate the little space.

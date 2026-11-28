@@ -179,6 +179,16 @@ type App struct {
 	mcpFileMu          stdsync.Mutex
 	mcpTransferWaiters map[string]chan mcpTransferOutcome
 	mcpTransferMu      stdsync.Mutex
+	// Popout desktop windows (tab tear-off / multi-window). Guarded by popoutsMu.
+	popoutsMu stdsync.Mutex
+	popouts   map[string]*popoutWindowEntry
+	popoutSeq atomic.Int64
+
+	// Cross-session file transfers (VPS A -> VPS B streaming pipe).
+	crossTransfersMu stdsync.Mutex
+	crossTransfers   map[string]*crossTransferTask
+	crossTransferSeq atomic.Int64
+
 	// customLogDir, when non-empty, overrides defaultSessionLogDir()
 	// as the target for new session logs. Set from settings via
 	// SetDefaultSessionLogDir; ongoing logs are not migrated.
@@ -1054,6 +1064,7 @@ func (a *App) shutdown() {
 	if a.recentStore != nil {
 		_ = a.recentStore.Close()
 	}
+	a.closeAllPopoutWindows()
 	store.CloseAllDBs()
 	os.RemoveAll(a.webviewDataPath)
 }

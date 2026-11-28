@@ -50,6 +50,8 @@ export interface LaunchOptions {
   // "open SFTP" context menu, or the sidebar's current directory). Stashed on
   // the panel; the file tab content consumes it on first load.
   initialPath?: string
+  initialLeftSessionId?: string
+  initialLeftTitle?: string
   // Fallback for types without a spec: the generic terminal path in App.vue.
   // Returns the created panel id + status when the caller is workspace
   // orchestration (create-from-selection / open-saved); plain connects ignore it.
@@ -279,6 +281,8 @@ async function runSpec(key: string, config: ConnectionConfig, spec: ConnectSpec,
   const panelKind = (spec.panelType ?? uiType) as Parameters<typeof panelStore.createPanel>[1]
   const panel = panelStore.createPanel(config, panelKind)
   if (opts.initialPath) panel.initialPath = opts.initialPath
+  if (opts.initialLeftSessionId) panel.initialLeftSessionId = opts.initialLeftSessionId
+  if (opts.initialLeftTitle) panel.initialLeftTitle = opts.initialLeftTitle
   panelStore.updateTitle(panel.id, displayTitle)
   const reposition = opts.prevStart && deps ? deps.closeStartAndReposition(opts.prevStart) : null
 

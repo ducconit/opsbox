@@ -100,6 +100,13 @@
         </template>
         <template #actions-end>
           <button
+            v-if="otherTransferablePanel"
+            class="filter-icon-btn"
+            :disabled="!sessionId"
+            :title="t('sftp.dualVpsTransfer')"
+            @click="openDualVpsTransfer"
+          ><el-icon><ArrowLeftRight :size="'0.875rem'" /></el-icon></button>
+          <button
             class="filter-icon-btn"
             :disabled="!sessionId"
             :title="t('companion.openSftpTab')"
@@ -154,7 +161,7 @@
 </template>
 
 <script setup lang="ts">
-import { ExternalLink, FolderSync } from '@lucide/vue'
+import { ArrowLeftRight, ExternalLink, FolderSync } from '@lucide/vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
@@ -163,6 +170,7 @@ import { backendErrorText } from '../utils/backendError'
 import { fileTransferProto, fileTransferDisabled } from '../utils/fileTransferUtils'
 import { useCompanionStore } from '../stores/companionStore'
 import { usePanelStore } from '../stores/panelStore'
+import { useSessionStore } from '../stores/sessionStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import {
   SftpListRemote, SftpChangeRemoteDir, SftpOpenExternalEditor, SftpOpenWithSystem, ListSessions,
@@ -189,6 +197,7 @@ const { t } = useI18n()
 bindExtEditUploadedToast()
 const companionStore = useCompanionStore()
 const panelStore = usePanelStore()
+const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
 const connecting = ref(false)
@@ -373,6 +382,49 @@ function openStandaloneSftp() {
   const ev = companionStore.isWslPanel(pid) ? 'app:connect-wsl-file' : 'app:connect-sftp'
   // sourceTabId anchors the new tab beside the owning terminal tab
   window.dispatchEvent(new CustomEvent(ev, { detail: { ...panel, sourceTabId: panel.tabId, initialPath } }))
+}
+
+const otherTransferablePanel = computed(() => {
+  const activePid = companionStore.activeFilesPanelId
+  const curSid = sessionId.value
+  for (const [pid, p] of panelStore.panels) {
+    if (pid === activePid) continue
+    if (p.type === 'sftp' && p.sessionId && p.sessionId !== curSid) {
+      const st = sessionStore.getStatus(p.sessionId)
+      if (st !== 'disconnected' && st !== 'error') return p
+    }
+    if (p.type === 'ssh' && p.sessionId && !fileTransferDisabled(p.config)) {
+      if (sessionStore.getStatus(p.sessionId) === 'connected') return p
+    }
+  }
+  return null
+})
+
+async function openDualVpsTransfer() {
+  const pid = companionStore.activeFilesPanelId
+  const panel = pid ? panelStore.getPanel(pid) : null
+  const other = otherTransferablePanel.value
+  if (!panel || !other) return
+  let leftSid = other.type === 'sftp' ? other.sessionId : companionStore.entries[other.id]?.sftpSessionId
+  if (!leftSid && other.type === 'ssh') {
+    try {
+      leftSid = await companionStore.ensureSftp(other.id)
+    } catch (e: any) {
+      msg.error(e?.toString?.() || t('companion.listFailed'))
+      return
+    }
+  }
+  if (!leftSid) return
+  const initialPath = cwd.value || undefined
+  window.dispatchEvent(new CustomEvent('app:connect-sftp', {
+    detail: {
+      ...panel,
+      sourceTabId: panel.tabId,
+      initialPath,
+      initialLeftSessionId: leftSid,
+      initialLeftTitle: other.title,
+    },
+  }))
 }
 
 // ── "Follow terminal path" (per-panel toggle) ──
@@ -755,6 +807,7 @@ onUnmounted(() => {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
+  cursor: pointer;
   flex-shrink: 0;
 }
 .filter-icon-btn:hover {

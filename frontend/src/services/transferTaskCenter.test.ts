@@ -221,4 +221,36 @@ describe('transferTaskCenter event details', () => {
     await nextTick()
     expect(onStatusChange).toHaveBeenCalledTimes(1)
   })
+
+  it('unregisterTransferRoute(sessionId, listKey) removes only that key without dropping sibling routes', () => {
+    const onDone1 = vi.fn()
+    const onDone2 = vi.fn()
+    registerTransferRoute('sid-shared', 'panel-left', onDone1)
+    registerTransferRoute('sid-shared', 'sidebar', onDone2)
+    const tasksLeft = usePanelStore().getTransferTasks('panel-left')
+    const tasksSidebar = usePanelStore().getTransferTasks('sidebar')
+
+    unregisterTransferRoute('sid-shared', 'panel-left')
+
+    fireTransfer({
+      sessionId: 'sid-shared', type: 'sftp:transfer', taskId: 'cross-1', event: 'start',
+      tfType: 'cross', name: 'archive.tar', total: 50,
+      localPath: '/src/archive.tar', remotePath: '/dst/archive.tar',
+      srcSessionId: 'sid-vps-a', removeSource: true,
+    })
+    fireTransfer({ sessionId: 'sid-shared', type: 'sftp:transfer', taskId: 'cross-1', event: 'complete', status: 'done' })
+
+    expect(tasksLeft).toHaveLength(0)
+    expect(tasksSidebar).toHaveLength(1)
+    expect(tasksSidebar[0]).toMatchObject({
+      id: 'cross-1',
+      type: 'cross',
+      srcSessionId: 'sid-vps-a',
+      dstSessionId: 'sid-shared',
+      removeSource: true,
+      status: 'done',
+    })
+    expect(onDone1).not.toHaveBeenCalled()
+    expect(onDone2).toHaveBeenCalledWith('done', 'cross')
+  })
 })
