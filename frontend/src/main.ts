@@ -10,8 +10,9 @@ import './style.css'
 import { Window } from '@wailsio/runtime'
 import { useSettingsStore } from './stores/settingsStore'
 import { setLocale } from './i18n'
+import { parsePopoutWindowId } from './utils/popoutUtils'
 
-const popoutWindowId = new URLSearchParams(window.location.search).get('popout')
+const popoutWindowId = parsePopoutWindowId(window.location.search, window.location.hash)
 if (!popoutWindowId) {
   Window.SetTitle('OpsBox')
 }

@@ -7,7 +7,8 @@
     <div
       v-if="tab.panelIds.length === 0"
       class="ws-empty"
-      :class="{ 'drag-over': emptyDragOver }"
+      :data-workspace-tab-id="tab.id"
+      :class="{ 'drag-over': emptyDragOver || (tabPointerDragState.active && tabPointerDragState.hoverEmptyWorkspaceId === tab.id) }"
       @dragover.prevent="onEmptyDragOver"
       @dragleave="onEmptyDragLeave"
       @drop="onEmptyDrop"
@@ -45,6 +46,7 @@ import { useCompanionStore } from '../stores/companionStore'
 import { useConnectionStore } from '../stores/connectionStore'
 import type { WorkspaceTab } from '../types/workspace'
 import { useDuplicateSession } from '../composables/useDuplicateSession'
+import { tabPointerDragState } from '../composables/useTabPointerDrag'
 import PanelGrid from './PanelGrid.vue'
 import { CloseSession } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { ElMessageBox } from 'element-plus'

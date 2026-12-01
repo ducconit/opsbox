@@ -275,7 +275,8 @@ import { waitForTerminalSize, disposeTerminal } from './services/terminalManager
 import { msg } from './services/message'
 import { unregisterTransferRoute } from './services/transferTaskCenter'
 import type { ConnectionConfig } from './types/session'
-import type { PanelType } from './types/workspace'
+import type { LayoutNode, PanelType, WorkspaceTab } from './types/workspace'
+import { remapLayoutPanelIds } from './utils/popoutUtils'
 import { Application, Clipboard, Events } from '@wailsio/runtime'
 import { parseQuickConnect } from './utils/quickConnect'
 import { getShellLabel as getShellLabelBase, parseWslFromShell } from './utils/shellLabel'
@@ -431,6 +432,9 @@ let unsubTrayOpenNetscan: (() => void) | null = null
 let unsubTrayOpenPacketcap: (() => void) | null = null
 // Records every terminal's cwd reports app-wide (see companionStore.sessionCwd).
 let unsubTerminalCwd: (() => void) | null = null
+let unsubPopoutDock: (() => void) | null = null
+let unsubPopoutClosed: (() => void) | null = null
+const poppingTabIds = new Set<string>()
 const { t, locale } = useI18n()
 const EL_LOCALE_MAP: Record<string, typeof enUs> = {
   'zh-CN': zhCn, 'zh-TW': zhTw, en: enUs, ja, ko, de, es, fr, ru,
@@ -1131,16 +1135,20 @@ onMounted(async () => {
   // Terminal and desktop-protocol panels handle the same event themselves.
   window.addEventListener('panel:reconnect', onPanelReconnectEvent)
   window.addEventListener('app:popout-tab', onPopoutTabEvent)
-  Events.On('popout:dock', (ev) => {
+  unsubPopoutDock = Events.On('popout:dock', (ev) => {
     const spec = ev?.data as any
-    if (spec?.sessionId) void dockPopoutTab(spec)
+    if (spec?.sessionId || spec?.tabType === 'workspace') void dockPopoutTab(spec)
   })
-  Events.On('popout:closed', (ev) => {
-    const payload = ev?.data as { sessionId?: string } | undefined
-    if (payload?.sessionId) {
-      sessionStore.resumeSession(payload.sessionId)
-      sessionStore.removeSession(payload.sessionId)
-      CloseSession(payload.sessionId).catch(() => {})
+  unsubPopoutClosed = Events.On('popout:closed', (ev) => {
+    const payload = ev?.data as { sessionId?: string; sessionIds?: string[] } | undefined
+    const ids = payload?.sessionIds?.length
+      ? payload.sessionIds
+      : payload?.sessionId ? [payload.sessionId] : []
+    for (const sid of ids) {
+      if (!sid) continue
+      sessionStore.resumeSession(sid)
+      sessionStore.removeSession(sid)
+      CloseSession(sid).catch(() => {})
     }
   })
 
@@ -1358,6 +1366,7 @@ onUnmounted(() => {
   document.removeEventListener('wheel', onWheel, { capture: true })
   document.removeEventListener('keydown', onPlatformSystemShortcut, true)
   window.removeEventListener('panel:reconnect', onPanelReconnectEvent)
+  window.removeEventListener('app:popout-tab', onPopoutTabEvent)
   // Wails EventsOn teardown (FE-03)
   unsubTrayOpenSettings?.()
   unsubTrayOpenAbout?.()
@@ -1366,6 +1375,8 @@ onUnmounted(() => {
   unsubMcpApproval?.()
   unsubMcpSessionCreated?.()
   unsubTerminalCwd?.()
+  unsubPopoutDock?.()
+  unsubPopoutClosed?.()
   settingsStore.dispose?.()
   connectionStore.dispose?.()
   syncStore.dispose?.()
@@ -1711,49 +1722,124 @@ function openFileBrowser(
 
 async function onPopoutTabEvent(e: Event) {
   if (webServerMode.value) return
-  const tabId = (e as CustomEvent)?.detail?.tabId
-  if (!tabId) return
+  const detail = ((e as CustomEvent)?.detail || {}) as {
+    tabId?: string
+    hasPosition?: boolean
+    x?: number
+    y?: number
+  }
+  const tabId = detail.tabId
+  if (!tabId || poppingTabIds.has(tabId)) return
   const tab = tabStore.tabs.find(t => t.id === tabId)
-  if (!tab || (tab.type !== 'terminal' && tab.type !== 'sftp')) return
-  const panel = panelStore.getPanel(tab.panelId)
-  if (!panel?.sessionId) return
+  if (!tab) return
 
-  const snapshot = tab.type === 'terminal' ? sessionStore.getData(panel.sessionId) : ''
+  poppingTabIds.add(tabId)
   try {
-    await OpenPopoutWindow({
-      windowId: '',
-      tabType: tab.type,
-      title: tab.name,
-      sessionId: panel.sessionId,
-      protocol: panel.type,
-      panelId: panel.id,
-      connectionId: panel.config?.id || '',
-      config: (panel.config as any) || undefined,
-      initialPath: panel.initialPath || '',
-      snapshot,
-      initialLeftSessionId: panel.initialLeftSessionId || '',
-      initialLeftTitle: panel.initialLeftTitle || '',
-    })
-  } catch (err: any) {
-    msg.error(err?.toString?.() || 'Failed to open window')
-    return
-  }
+    if (tab.type === 'workspace') {
+      const wsTab = tab as WorkspaceTab
+      const panels = wsTab.panelIds
+        .map(pid => panelStore.getPanel(pid))
+        .filter((p): p is NonNullable<typeof p> => !!p && !!p.sessionId)
+      if (panels.length === 0) return
 
-  // Detach from main window ONLY after popout window opened — never CloseSession!
-  if (tab.type === 'terminal') {
-    disposeTerminal(panel.sessionId)
-    sessionStore.suspendSession(panel.sessionId)
-    companionStore.disposeForPanels([panel.id]).catch(() => {})
-  }
-  tabStore.closeTab(tab.id)
-  unregisterTransferRoute(panel.sessionId, panel.id)
-  panelStore.removeTransferTasks(panel.id)
-  panelStore.detachPanel(panel.id)
-  nextTick(() => {
-    if (tabStore.tabs.length === 0) {
-      tabStore.createStartTab()
+      const panelSpecs = panels.map(p => ({
+        panelId: p.id,
+        title: p.title,
+        sessionId: p.sessionId!,
+        protocol: p.type,
+        connectionId: p.config?.id || '',
+        config: (p.config as any) || undefined,
+        snapshot: sessionStore.getData(p.sessionId!),
+      }))
+
+      try {
+        await OpenPopoutWindow({
+          windowId: '',
+          tabType: 'workspace',
+          title: wsTab.name,
+          sessionId: panelSpecs[0].sessionId,
+          protocol: 'workspace',
+          panelId: wsTab.id,
+          layoutJson: JSON.stringify(wsTab.layout),
+          panels: panelSpecs,
+          activePanelId: wsTab.activePanelId || panelSpecs[0].panelId,
+          hasPosition: !!detail.hasPosition,
+          x: detail.x ?? 0,
+          y: detail.y ?? 0,
+        })
+      } catch (err: any) {
+        msg.error(err?.toString?.() || 'Failed to open window')
+        return
+      }
+
+      for (const p of panels) {
+        if (p.sessionId) {
+          disposeTerminal(p.sessionId)
+          sessionStore.suspendSession(p.sessionId)
+          unregisterTransferRoute(p.sessionId, p.id)
+        }
+        panelStore.removeTransferTasks(p.id)
+      }
+      companionStore.disposeForPanels(wsTab.panelIds).catch(() => {})
+      tabStore.closeTab(wsTab.id)
+      for (const pid of wsTab.panelIds) {
+        panelStore.detachPanel(pid)
+      }
+      nextTick(() => {
+        if (tabStore.tabs.length === 0) {
+          tabStore.createStartTab()
+        }
+      })
+      return
     }
-  })
+
+    if (tab.type !== 'terminal' && tab.type !== 'sftp') return
+    const panel = panelStore.getPanel(tab.panelId)
+    if (!panel?.sessionId) return
+
+    const snapshot = tab.type === 'terminal' ? sessionStore.getData(panel.sessionId) : ''
+    try {
+      await OpenPopoutWindow({
+        windowId: '',
+        tabType: tab.type,
+        title: tab.name,
+        sessionId: panel.sessionId,
+        protocol: panel.type,
+        panelId: panel.id,
+        connectionId: panel.config?.id || '',
+        config: (panel.config as any) || undefined,
+        initialPath: panel.initialPath || '',
+        snapshot,
+        initialLeftSessionId: panel.initialLeftSessionId || '',
+        initialLeftTitle: panel.initialLeftTitle || '',
+        panels: [],
+        hasPosition: !!detail.hasPosition,
+        x: detail.x ?? 0,
+        y: detail.y ?? 0,
+      })
+    } catch (err: any) {
+      msg.error(err?.toString?.() || 'Failed to open window')
+      return
+    }
+
+    // Detach from main window ONLY after popout window opened — never CloseSession!
+    if (tab.type === 'terminal') {
+      disposeTerminal(panel.sessionId)
+      sessionStore.suspendSession(panel.sessionId)
+      companionStore.disposeForPanels([panel.id]).catch(() => {})
+    }
+    tabStore.closeTab(tab.id)
+    unregisterTransferRoute(panel.sessionId, panel.id)
+    panelStore.removeTransferTasks(panel.id)
+    panelStore.detachPanel(panel.id)
+    nextTick(() => {
+      if (tabStore.tabs.length === 0) {
+        tabStore.createStartTab()
+      }
+    })
+  } finally {
+    poppingTabIds.delete(tabId)
+  }
 }
 
 async function dockPopoutTab(spec: {
@@ -1766,7 +1852,93 @@ async function dockPopoutTab(spec: {
   snapshot?: string
   initialLeftSessionId?: string
   initialLeftTitle?: string
+  layoutJson?: string
+  activePanelId?: string
+  panels?: Array<{
+    panelId: string
+    title?: string
+    sessionId: string
+    protocol?: string
+    config?: ConnectionConfig | null
+    snapshot?: string
+  }>
 }) {
+  if (spec.tabType === 'workspace') {
+    if (!spec.panels?.length) {
+      tabStore.createWorkspaceTab(spec.title || 'Workspace', [], { root: { type: 'leaf', panelId: '' } })
+      return
+    }
+    const incomingSids = spec.panels.map(p => p.sessionId).filter(Boolean)
+    const existingWs = incomingSids.length > 0
+      ? tabStore.tabs.find(t => {
+          if (t.type !== 'workspace') return false
+          const tabSids = t.panelIds.map(pid => panelStore.getPanel(pid)?.sessionId).filter(Boolean)
+          return incomingSids.every(sid => tabSids.includes(sid))
+        })
+      : undefined
+    if (existingWs) {
+      tabStore.setActiveTab(existingWs.id)
+      return
+    }
+    const idMap = new Map<string, string>()
+    const newPanelIds: string[] = []
+    const sessionIds: string[] = []
+    for (const ps of spec.panels) {
+      const p = panelStore.createPanel(ps.config || null, (ps.protocol || 'ssh') as PanelType)
+      if (ps.title) panelStore.updateTitle(p.id, ps.title)
+      panelStore.bindSession(p.id, ps.sessionId)
+      idMap.set(ps.panelId, p.id)
+      newPanelIds.push(p.id)
+      sessionIds.push(ps.sessionId)
+
+      sessionStore.resumeSession(ps.sessionId)
+      sessionStore.initSession(ps.sessionId)
+      if (ps.snapshot) {
+        sessionStore.appendData(ps.sessionId, ps.snapshot)
+      }
+    }
+
+    let layout: { root: LayoutNode } = { root: { type: 'leaf', panelId: newPanelIds[0] } }
+    if (spec.layoutJson) {
+      try {
+        const parsed = JSON.parse(spec.layoutJson) as { root?: LayoutNode }
+        if (parsed?.root) {
+          layout = { root: remapLayoutPanelIds(parsed.root, idMap) }
+        }
+      } catch { /* fallback to first leaf */ }
+    }
+
+    const wsTab = tabStore.createWorkspaceTab(spec.title || 'Workspace', newPanelIds, layout)
+    wsTab.activePanelId = (spec.activePanelId && idMap.get(spec.activePanelId)) || newPanelIds[0] || null
+    for (const pid of newPanelIds) {
+      panelStore.movePanelToTab(pid, wsTab.id)
+    }
+
+    try {
+      const sessions = await ListSessions()
+      for (let i = 0; i < sessionIds.length; i++) {
+        const sid = sessionIds[i]
+        const pid = newPanelIds[i]
+        const live = sessions.find((s: { id: string; status: string }) => s.id === sid)
+        if (live?.status) {
+          sessionStore.updateStatus(sid, live.status as any)
+          panelStore.updateStatus(pid, live.status as any)
+        }
+      }
+    } catch { /* live status events still arrive over Wails */ }
+    return
+  }
+
+  if (spec.sessionId) {
+    const existingTab = tabStore.tabs.find(t =>
+      'panelId' in t && panelStore.getPanel(t.panelId)?.sessionId === spec.sessionId
+    )
+    if (existingTab) {
+      tabStore.setActiveTab(existingTab.id)
+      return
+    }
+  }
+
   const tabType = spec.tabType === 'sftp' ? 'sftp' : 'terminal'
   const panelType = (spec.protocol || (tabType === 'sftp' ? 'sftp' : 'ssh')) as PanelType
   const panel = panelStore.createPanel(spec.config || null, panelType)

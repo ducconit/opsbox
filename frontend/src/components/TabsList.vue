@@ -2,7 +2,7 @@
   <div class="tabs-list" ref="tabsListRef" @wheel="onWheel" @dragover.prevent="onTabsContainerDragOver" @dragleave="onTabsDragLeave" @drop="onTabsContainerDrop">
     <template v-for="(tab, index) in tabs" :key="tab.id">
       <div
-        v-if="(dragOverTabIndex === index && !dragOverInsertAfter) || (dragOverTabIndex === index - 1 && dragOverInsertAfter)"
+        v-if="(effectiveDragOverTabIndex === index && !effectiveDragOverInsertAfter) || (effectiveDragOverTabIndex === index - 1 && effectiveDragOverInsertAfter)"
         class="tab-drop-indicator"
       ></div>
 
@@ -23,7 +23,7 @@
       />
     </template>
     <div
-      v-if="dragOverTabIndex === tabs.length - 1 && dragOverInsertAfter"
+      v-if="effectiveDragOverTabIndex === tabs.length - 1 && effectiveDragOverInsertAfter"
       class="tab-drop-indicator"
     ></div>
     <!-- Drop indicator at end when dragging over empty tabs area (renders
@@ -31,7 +31,7 @@
          indicator — no auto margin, which used to fling the + button to the
          far right edge, #922) -->
     <div
-      v-if="dragOverContainer"
+      v-if="effectiveDragOverContainer"
       class="tab-drop-indicator"
     ></div>
     <button
@@ -76,6 +76,7 @@ import { useI18n } from '../i18n'
 import { useSettingsStore } from '../stores/settingsStore'
 import { formatKeyBinding } from '../composables/useKeyboardShortcuts'
 import { isMobilePlatform } from '../utils/platform'
+import { tabPointerDragState } from '../composables/useTabPointerDrag'
 import TabItem from './TabItem.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -104,6 +105,16 @@ const activeTabId = computed(() => tabStore.activeTabId)
 const dragOverTabIndex = ref<number | null>(null)
 const dragOverInsertAfter = ref(false)
 const dragOverContainer = ref(false)
+
+const effectiveDragOverTabIndex = computed(() =>
+  tabPointerDragState.active ? tabPointerDragState.hoverTabIndex : dragOverTabIndex.value,
+)
+const effectiveDragOverInsertAfter = computed(() =>
+  tabPointerDragState.active ? tabPointerDragState.hoverInsertAfter : dragOverInsertAfter.value,
+)
+const effectiveDragOverContainer = computed(() =>
+  tabPointerDragState.active ? tabPointerDragState.hoverTabsContainer : dragOverContainer.value,
+)
 
 const tabsListRef = ref<HTMLElement | null>(null)
 const showMore = ref(false)

@@ -12,6 +12,8 @@
     <div
       v-else-if="panel"
       class="panel-wrapper"
+      :data-panel-id="node.panelId"
+      :data-workspace-tab-id="tabId"
       @click="onPanelClick(panel.id)"
       @dragover.prevent="onDragOver($event, node.panelId)"
       @dragleave="onDragLeave($event)"
@@ -31,15 +33,15 @@
         @rename="(id, name) => $emit('rename', id, name)"
       />
       <!-- Drop zone overlay -->
-      <div v-if="dragOverId === node.panelId" class="drop-zone-overlay">
+      <div v-if="dragOverId === node.panelId || isPointerHover(node.panelId)" class="drop-zone-overlay">
         <!-- Dragged onto itself: full-panel cover hinting "stays in place"
              (a split here would be a no-op). -->
-        <div v-if="dropPos === 'self'" class="dz dz-self"></div>
+        <div v-if="effectiveDropPos(node.panelId) === 'self'" class="dz dz-self"></div>
         <template v-else>
-          <div class="dz dz-left" :class="{ active: dropPos === 'left' }"></div>
-          <div class="dz dz-right" :class="{ active: dropPos === 'right' }"></div>
-          <div class="dz dz-top" :class="{ active: dropPos === 'top' }"></div>
-          <div class="dz dz-bottom" :class="{ active: dropPos === 'bottom' }"></div>
+          <div class="dz dz-left" :class="{ active: effectiveDropPos(node.panelId) === 'left' }"></div>
+          <div class="dz dz-right" :class="{ active: effectiveDropPos(node.panelId) === 'right' }"></div>
+          <div class="dz dz-top" :class="{ active: effectiveDropPos(node.panelId) === 'top' }"></div>
+          <div class="dz dz-bottom" :class="{ active: effectiveDropPos(node.panelId) === 'bottom' }"></div>
         </template>
       </div>
     </div>
@@ -73,6 +75,7 @@
 import { ref, computed } from 'vue'
 import { usePanelStore } from '../stores/panelStore'
 import { useTabStore } from '../stores/tabStore'
+import { tabPointerDragState } from '../composables/useTabPointerDrag'
 import type { LayoutNode } from '../types/workspace'
 import Panel from './Panel.vue'
 import PanelSplitter from './PanelSplitter.vue'
@@ -102,6 +105,16 @@ const tabStore = useTabStore()
 
 const dragOverId = ref<string | null>(null)
 const dropPos = ref<string | null>(null)
+
+function isPointerHover(panelId: string): boolean {
+  return tabPointerDragState.active && tabPointerDragState.hoverPanelId === panelId
+}
+
+function effectiveDropPos(panelId: string): string | null {
+  if (dragOverId.value === panelId) return dropPos.value
+  if (isPointerHover(panelId)) return tabPointerDragState.hoverPanelDropPos
+  return null
+}
 
 const panel = computed(() => {
   if (props.node.type === 'leaf') {

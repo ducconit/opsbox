@@ -1,6 +1,8 @@
 <template>
   <div
     class="terminal-tab-content"
+    :data-terminal-tab-id="tab.id"
+    :data-mcp-session="mcpSession ? '1' : undefined"
     @dragover.prevent="onDragOver"
     @dragleave="onDragLeave"
     @drop="onDrop"
@@ -17,11 +19,11 @@
     <div v-else class="no-panel">Panel not found</div>
 
     <!-- Drop zone overlay -->
-    <div v-if="dragOver" class="drop-zone-overlay">
-      <div class="dz dz-left" :class="{ active: dropPos === 'left' }"></div>
-      <div class="dz dz-right" :class="{ active: dropPos === 'right' }"></div>
-      <div class="dz dz-top" :class="{ active: dropPos === 'top' }"></div>
-      <div class="dz dz-bottom" :class="{ active: dropPos === 'bottom' }"></div>
+    <div v-if="isDropActive" class="drop-zone-overlay">
+      <div class="dz dz-left" :class="{ active: activeDropPos === 'left' }"></div>
+      <div class="dz dz-right" :class="{ active: activeDropPos === 'right' }"></div>
+      <div class="dz dz-top" :class="{ active: activeDropPos === 'top' }"></div>
+      <div class="dz dz-bottom" :class="{ active: activeDropPos === 'bottom' }"></div>
     </div>
   </div>
 </template>
@@ -33,6 +35,7 @@ import { computed, ref, nextTick } from 'vue'
 import { usePanelStore } from '../stores/panelStore'
 import { useTabStore } from '../stores/tabStore'
 import type { TerminalTab } from '../types/workspace'
+import { tabPointerDragState } from '../composables/useTabPointerDrag'
 import Panel from './Panel.vue'
 
 const props = defineProps<{
@@ -49,6 +52,17 @@ const tabStore = useTabStore()
 
 const dragOver = ref(false)
 const dropPos = ref<string | null>(null)
+
+const isDropActive = computed(() =>
+  dragOver.value || (tabPointerDragState.active && tabPointerDragState.hoverTerminalTabId === props.tab.id),
+)
+const activeDropPos = computed(() =>
+  dragOver.value
+    ? dropPos.value
+    : (tabPointerDragState.active && tabPointerDragState.hoverTerminalTabId === props.tab.id
+      ? tabPointerDragState.hoverTerminalDropPos
+      : null),
+)
 
 const panel = computed(() => panelStore.getPanel(props.tab.panelId))
 

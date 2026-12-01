@@ -22,7 +22,10 @@ func TestPopoutServerStub(t *testing.T) {
 	if _, err := app.GetPopoutSpec("popout-1"); err == nil || !strings.Contains(err.Error(), "server mode") {
 		t.Fatalf("expected server mode error from GetPopoutSpec, got %v", err)
 	}
-	if err := app.DockPopoutWindow("popout-1", ""); err == nil || !strings.Contains(err.Error(), "server mode") {
+	if err := app.SyncPopoutPanels("popout-1", nil); err == nil || !strings.Contains(err.Error(), "server mode") {
+		t.Fatalf("expected server mode error from SyncPopoutPanels, got %v", err)
+	}
+	if err := app.DockPopoutWindow("popout-1", PopoutDockUpdate{}); err == nil || !strings.Contains(err.Error(), "server mode") {
 		t.Fatalf("expected server mode error from DockPopoutWindow, got %v", err)
 	}
 }

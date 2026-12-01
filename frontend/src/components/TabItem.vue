@@ -1,14 +1,12 @@
 <template>
   <div
     class="tab-item"
-    :class="{ active: isActive, 'ai-locked': isAILocked }"
+    :class="{ active: isActive, 'ai-locked': isAILocked, dragging: isDragging, 'dragging-outside': draggingOutside }"
     :data-tab-id="tab.id"
     @click="$emit('activate', tab.id)"
     @mouseenter="hovered = true"
     @mouseleave="hovered = false"
-    draggable="true"
-    @dragstart="onDragStart"
-    @dragend="onDragEnd"
+    @pointerdown="onPointerDown"
     @contextmenu="onContextMenu"
   >
     <button
@@ -161,7 +159,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useSessionStore } from '../stores/sessionStore'
@@ -190,6 +188,7 @@ import { Clipboard } from '@wailsio/runtime'
 import { IsPopoutSupported } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { isWebServerMode } from '../services/webSftpBridge'
 import { isMobilePlatform } from '../utils/platform'
+import { cancelActiveTabPointerDrag, startTabPointerDrag, tabPointerDragState } from '../composables/useTabPointerDrag'
 import { SquareTerminal, FolderUp, X, ArrowDownUp, Lock, Radio } from '@lucide/vue'
 
 const props = defineProps<{
@@ -384,6 +383,12 @@ Promise.all([isWebServerMode(), IsPopoutSupported().catch(() => false)])
 
 const canPopout = computed(() => {
   if (!popoutSupported.value || isMobilePlatform()) return false
+  if (props.tab.type === 'workspace') {
+    return (
+      props.tab.panelIds.length > 0 &&
+      props.tab.panelIds.some(pid => !!panelStore.getPanel(pid)?.sessionId)
+    )
+  }
   if (props.tab.type !== 'terminal' && props.tab.type !== 'sftp') return false
   if (!('panelId' in props.tab)) return false
   return !!panelStore.getPanel(props.tab.panelId)?.sessionId
@@ -472,32 +477,27 @@ const hasTabMenu = computed(() => {
   return props.tab.type === 'terminal' || hasLocatableConnection.value || hasServerHost.value
 })
 
-function onDragStart(e: DragEvent) {
-  e.dataTransfer?.setData('application/tab-id', props.tab.id)
-  e.dataTransfer?.setData('application/tab-type', props.tab.type)
-  if (props.isActive) {
-    e.dataTransfer?.setData('application/is-active-tab', '1')
-  }
-  e.dataTransfer!.effectAllowed = 'move'
+const isDragging = computed(() => tabPointerDragState.active && tabPointerDragState.tabId === props.tab.id)
+const draggingOutside = computed(() => isDragging.value && tabPointerDragState.popoutReady)
 
-  // Expose the dragged tab id for dragover handlers (dataTransfer.getData is
-  // only readable during drop). TerminalTabContent uses it to detect the
-  // active tab hovering its own content and only then switches to the
-  // adjacent tab to offer the workspace-merge drop target — so a plain
-  // tab-bar reorder never steals the selection.
-  tabStore.setDraggingTabId(props.tab.id)
+function onPointerDown(e: PointerEvent) {
+  startTabPointerDrag(e, {
+    tabId: props.tab.id,
+    tabType: props.tab.type,
+    tabName: props.tab.name,
+    canPopout: canPopout.value,
+    popoutLabel: t('tab.popoutWindow'),
+    sourceEl: e.currentTarget as HTMLElement,
+    tabStore,
+    panelStore,
+  })
 }
 
-function onDragEnd() {
-  tabStore.setDraggingTabId(null)
-  // The drag ended without consuming the tab (tab-bar reorder, cancelled
-  // drag, rejected drop): restore the selection the dragstart-adjacent
-  // switch may have moved. A successful workspace merge removes the tab, so
-  // there is nothing to restore (and this element no longer exists).
-  if (tabStore.activeTabId !== props.tab.id && tabStore.tabs.some(t => t.id === props.tab.id)) {
-    tabStore.setActiveTab(props.tab.id)
+onUnmounted(() => {
+  if (tabPointerDragState.tabId === props.tab.id) {
+    cancelActiveTabPointerDrag()
   }
-}
+})
 
 function onContextMenu(e: MouseEvent) {
   e.preventDefault()
@@ -786,6 +786,7 @@ onMounted(async () => {
   padding: 0 0.75rem;
   margin: 0 1px;
   user-select: none;
+  touch-action: none;
   border-radius: var(--radius-sm);
   position: relative;
   color: var(--text-secondary);
@@ -801,6 +802,13 @@ onMounted(async () => {
 .tab-item.active {
   background: var(--bg-active);
   color: var(--text-primary);
+}
+.tab-item.dragging {
+  opacity: 0.55;
+}
+.tab-item.dragging-outside {
+  opacity: 0.65;
+  outline: 1px dashed var(--accent);
 }
 /* AI-locked tabs are signalled by the tab icon alone: a solid warning-coloured
    icon with a soft glow. No surface tint — low-alpha warning colour over the

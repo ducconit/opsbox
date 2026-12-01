@@ -11,6 +11,17 @@ import (
 	"github.com/ys-ll/uniterm/backend/session"
 )
 
+// PopoutPanelSpec matches the desktop PopoutPanelSpec binding shape.
+type PopoutPanelSpec struct {
+	PanelID      string                    `json:"panelId"`
+	Title        string                    `json:"title"`
+	SessionID    string                    `json:"sessionId"`
+	Protocol     string                    `json:"protocol"`
+	ConnectionID string                    `json:"connectionId,omitempty"`
+	Config       *session.ConnectionConfig `json:"config,omitempty"`
+	Snapshot     string                    `json:"snapshot,omitempty"`
+}
+
 // PopoutSpec matches the desktop PopoutSpec binding shape so Wails bindings and
 // headless server builds share a consistent API signature.
 type PopoutSpec struct {
@@ -26,6 +37,20 @@ type PopoutSpec struct {
 	Snapshot             string                    `json:"snapshot,omitempty"`
 	InitialLeftSessionID string                    `json:"initialLeftSessionId,omitempty"`
 	InitialLeftTitle     string                    `json:"initialLeftTitle,omitempty"`
+	LayoutJSON           string                    `json:"layoutJson,omitempty"`
+	Panels               []PopoutPanelSpec         `json:"panels,omitempty"`
+	ActivePanelID        string                    `json:"activePanelId,omitempty"`
+	HasPosition          bool                      `json:"hasPosition,omitempty"`
+	X                    int                       `json:"x,omitempty"`
+	Y                    int                       `json:"y,omitempty"`
+}
+
+// PopoutDockUpdate matches the desktop PopoutDockUpdate binding shape.
+type PopoutDockUpdate struct {
+	Snapshot      string            `json:"snapshot,omitempty"`
+	LayoutJSON    string            `json:"layoutJson,omitempty"`
+	ActivePanelID string            `json:"activePanelId,omitempty"`
+	Panels        []PopoutPanelSpec `json:"panels,omitempty"`
 }
 
 type popoutWindowEntry struct {
@@ -52,8 +77,13 @@ func (a *App) ListPopoutWindows() []PopoutSpec {
 	return nil
 }
 
+// SyncPopoutPanels is unsupported in headless server mode.
+func (a *App) SyncPopoutPanels(_ string, _ []PopoutPanelSpec) error {
+	return fmt.Errorf("popout windows are not supported in server mode")
+}
+
 // DockPopoutWindow is unsupported in headless server mode.
-func (a *App) DockPopoutWindow(_ string, _ string) error {
+func (a *App) DockPopoutWindow(_ string, _ PopoutDockUpdate) error {
 	return fmt.Errorf("popout windows are not supported in server mode")
 }
 

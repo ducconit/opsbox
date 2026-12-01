@@ -3,7 +3,7 @@
     <div class="popout-shell">
       <header class="popout-header">
         <div class="popout-title-group">
-          <span class="popout-badge">{{ spec?.tabType === 'sftp' ? 'SFTP' : 'TTY' }}</span>
+          <span class="popout-badge">{{ badgeLabel }}</span>
           <span class="popout-title">{{ spec?.title || 'OpsBox' }}</span>
         </div>
         <div class="popout-actions">
@@ -34,13 +34,25 @@
           :key="panel.id"
           :panel-id="panel.id"
         />
+        <WorkspaceContent
+          v-else-if="spec?.tabType === 'workspace' && activePopoutWorkspace"
+          :key="activePopoutWorkspace.id"
+          :tab="activePopoutWorkspace"
+        />
+        <Panel
+          v-else-if="spec?.tabType === 'workspace' && downgradedTerminalPanel"
+          :key="downgradedTerminalPanel.id"
+          :panel="downgradedTerminalPanel"
+          :show-header="false"
+          :is-active="true"
+        />
       </main>
     </div>
   </el-config-provider>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElConfigProvider } from 'element-plus'
 import en from 'element-plus/es/locale/lang/en'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
@@ -51,12 +63,25 @@ import { useI18n } from '../i18n'
 import { msg } from '../services/message'
 import { usePanelStore } from '../stores/panelStore'
 import { useSessionStore } from '../stores/sessionStore'
+import { useTabStore } from '../stores/tabStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { disposeTerminal } from '../services/terminalManager'
-import { GetPopoutSpec, DockPopoutWindow, ListSessions } from '../../bindings/github.com/ys-ll/uniterm/app'
-import type { ConnectionConfig, Panel as PanelModel, PanelType } from '../types/workspace'
+import { GetPopoutSpec, DockPopoutWindow, SyncPopoutPanels, ListSessions } from '../../bindings/github.com/ys-ll/uniterm/app'
+import type { ConnectionConfig, LayoutNode, Panel as PanelModel, PanelType, WorkspaceTab } from '../types/workspace'
+import { remapLayoutPanelIds } from '../utils/popoutUtils'
 import Panel from './Panel.vue'
 import FileTabContent from './FileTabContent.vue'
+import WorkspaceContent from './WorkspaceContent.vue'
+
+interface PopoutPanelData {
+  panelId: string
+  title: string
+  sessionId: string
+  protocol: string
+  connectionId?: string
+  config?: ConnectionConfig | null
+  snapshot?: string
+}
 
 interface PopoutSpecData {
   windowId: string
@@ -71,6 +96,9 @@ interface PopoutSpecData {
   snapshot?: string
   initialLeftSessionId?: string
   initialLeftTitle?: string
+  layoutJson?: string
+  panels?: PopoutPanelData[]
+  activePanelId?: string
 }
 
 const props = defineProps<{
@@ -80,6 +108,7 @@ const props = defineProps<{
 const { t, locale } = useI18n()
 const panelStore = usePanelStore()
 const sessionStore = useSessionStore()
+const tabStore = useTabStore()
 const settingsStore = useSettingsStore()
 
 const elLocale = computed(() => {
@@ -90,8 +119,82 @@ const elLocale = computed(() => {
 
 const spec = ref<PopoutSpecData | null>(null)
 const panel = ref<PanelModel | null>(null)
+const workspaceTab = ref<WorkspaceTab | null>(null)
 const loadError = ref('')
 const docking = ref(false)
+
+const badgeLabel = computed(() => {
+  if (spec.value?.tabType === 'sftp') return 'SFTP'
+  if (spec.value?.tabType === 'workspace') return 'WS'
+  return 'TTY'
+})
+
+// Live workspace view (handles split edits, 2->1 panel auto-conversion in tabStore, and emptying).
+const activePopoutWorkspace = computed<WorkspaceTab | null>(() => {
+  if (spec.value?.tabType !== 'workspace' || !workspaceTab.value) return null
+  const found = tabStore.tabs.find(t => t.id === workspaceTab.value!.id)
+  return found && found.type === 'workspace' ? (found as WorkspaceTab) : null
+})
+
+const downgradedTerminalPanel = computed<PanelModel | null>(() => {
+  if (spec.value?.tabType !== 'workspace' || activePopoutWorkspace.value || !workspaceTab.value) return null
+  const term = tabStore.tabs.find(t => t.type === 'terminal')
+  if (!term || !('panelId' in term)) return null
+  return panelStore.getPanel(term.panelId) || null
+})
+
+function collectLiveWorkspaceState(): { layout: { root: LayoutNode }; activePanelId: string; panels: PopoutPanelData[] } {
+  const ws = activePopoutWorkspace.value
+  if (ws) {
+    const panels = ws.panelIds
+      .map(pid => panelStore.getPanel(pid))
+      .filter((p): p is PanelModel => !!p && !!p.sessionId)
+      .map(p => ({
+        panelId: p.id,
+        title: p.title,
+        sessionId: p.sessionId!,
+        protocol: p.type,
+        connectionId: p.config?.id || '',
+        config: (p.config as any) || undefined,
+        snapshot: sessionStore.getData(p.sessionId!),
+      }))
+    return {
+      layout: ws.layout,
+      activePanelId: ws.activePanelId || panels[0]?.panelId || '',
+      panels,
+    }
+  }
+  const single = downgradedTerminalPanel.value
+  if (single && single.sessionId) {
+    return {
+      layout: { root: { type: 'leaf', panelId: single.id } },
+      activePanelId: single.id,
+      panels: [{
+        panelId: single.id,
+        title: single.title,
+        sessionId: single.sessionId,
+        protocol: single.type,
+        connectionId: single.config?.id || '',
+        config: (single.config as any) || undefined,
+        snapshot: sessionStore.getData(single.sessionId),
+      }],
+    }
+  }
+  return { layout: { root: { type: 'leaf', panelId: '' } }, activePanelId: '', panels: [] }
+}
+
+watch(
+  () => {
+    if (spec.value?.tabType !== 'workspace' || !workspaceTab.value) return ''
+    return collectLiveWorkspaceState().panels.map(p => `${p.panelId}:${p.sessionId}`).join('|')
+  },
+  (_sig, prev) => {
+    if (prev === undefined) return
+    if (spec.value?.tabType !== 'workspace' || !workspaceTab.value || docking.value) return
+    const livePanels = collectLiveWorkspaceState().panels.map(p => ({ ...p, snapshot: '' }))
+    SyncPopoutPanels(props.windowId, livePanels)?.catch?.(() => {})
+  },
+)
 
 onMounted(async () => {
   settingsStore.applyTheme?.()
@@ -101,6 +204,57 @@ onMounted(async () => {
     const winTitle = loaded.title ? `${loaded.title} — OpsBox` : 'OpsBox'
     document.title = winTitle
     Window.SetTitle(winTitle)
+
+    if (loaded.tabType === 'workspace' && loaded.panels?.length) {
+      const idMap = new Map<string, string>()
+      const newPanelIds: string[] = []
+      const sessionIds: string[] = []
+      for (const ps of loaded.panels) {
+        const p = panelStore.createPanel(ps.config || null, (ps.protocol || 'ssh') as PanelType)
+        panelStore.updateTitle(p.id, ps.title || p.title)
+        panelStore.bindSession(p.id, ps.sessionId)
+        idMap.set(ps.panelId, p.id)
+        newPanelIds.push(p.id)
+        sessionIds.push(ps.sessionId)
+
+        sessionStore.initSession(ps.sessionId)
+        if (ps.snapshot) {
+          sessionStore.appendData(ps.sessionId, ps.snapshot)
+        }
+      }
+
+      let layout: { root: LayoutNode } = { root: { type: 'leaf', panelId: newPanelIds[0] } }
+      if (loaded.layoutJson) {
+        try {
+          const parsed = JSON.parse(loaded.layoutJson) as { root?: LayoutNode }
+          if (parsed?.root) {
+            layout = { root: remapLayoutPanelIds(parsed.root, idMap) }
+          }
+        } catch { /* fallback to first leaf */ }
+      }
+
+      const ws = tabStore.createWorkspaceTab(loaded.title || 'Workspace', newPanelIds, layout)
+      ws.activePanelId = (loaded.activePanelId && idMap.get(loaded.activePanelId)) || newPanelIds[0] || null
+      for (const pid of newPanelIds) {
+        panelStore.movePanelToTab(pid, ws.id)
+      }
+
+      try {
+        const sessions = await ListSessions()
+        for (let i = 0; i < sessionIds.length; i++) {
+          const sid = sessionIds[i]
+          const pid = newPanelIds[i]
+          const live = sessions.find((s: { id: string; status: string }) => s.id === sid)
+          if (live?.status) {
+            sessionStore.updateStatus(sid, live.status as any)
+            panelStore.updateStatus(pid, live.status as any)
+          }
+        }
+      } catch { /* live status events still arrive over Wails */ }
+
+      workspaceTab.value = ws
+      return
+    }
 
     const p = panelStore.createPanel(
       loaded.config || null,
@@ -137,11 +291,25 @@ async function onDockBack() {
   if (!spec.value || docking.value) return
   docking.value = true
   try {
+    if (spec.value.tabType === 'workspace' && workspaceTab.value) {
+      const live = collectLiveWorkspaceState()
+      await DockPopoutWindow(props.windowId, {
+        layoutJson: JSON.stringify(live.layout),
+        activePanelId: live.activePanelId,
+        panels: live.panels,
+      })
+      for (const ps of live.panels) {
+        disposeTerminal(ps.sessionId)
+        sessionStore.removeSession(ps.sessionId)
+      }
+      return
+    }
+
     const sid = spec.value.sessionId
     const snapshot = spec.value.tabType === 'terminal' && sid
       ? sessionStore.getData(sid)
       : ''
-    await DockPopoutWindow(props.windowId, snapshot)
+    await DockPopoutWindow(props.windowId, { snapshot })
     if (spec.value.tabType === 'terminal' && sid) {
       disposeTerminal(sid)
       sessionStore.removeSession(sid)
