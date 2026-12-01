@@ -10,6 +10,7 @@ import { usePanelStore } from '../stores/panelStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { useSkillStore } from '../stores/skillStore'
 import { loadRemoteMCPTools, toAgentToolEntry, callRemoteMCPTool, isRemoteMCPTool } from './mcpTools'
+import { runACPAgent, approveACPPermission, rejectACPPermission } from './acpAgent'
 import { GetSkillFile, ListSkillFiles } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { AIAttachment, AIMessage } from '../types/ai'
 import { Events } from '@wailsio/runtime'
@@ -453,6 +454,64 @@ function buildDynamicContext(): string {
   return parts.join('\n')
 }
 
+const acpLastContextSignature = new Map<string, string>()
+
+function buildACPContext(attachMcp: boolean, chatSessionId: string | null, isFreshSession: boolean): string {
+  const tabStore = useTabStore()
+  const panelStore = usePanelStore()
+
+  const lockedPanels = tabStore.getAILockedPanels()
+  const panelIds = lockedPanels.length > 0
+    ? lockedPanels
+    : (() => {
+        const activePanel = getActivePanel()
+        return activePanel ? [activePanel.id] : []
+      })()
+
+  const panels = panelIds
+    .map(id => panelStore.getPanel(id))
+    .filter((p): p is NonNullable<typeof p> => !!p && !!p.sessionId)
+
+  const sig = `${attachMcp ? 'mcp1' : 'mcp0'}|${panels.map(p => `${p.id}:${p.sessionId}:${p.title}`).join(',')}`
+  if (chatSessionId && !isFreshSession && acpLastContextSignature.get(chatSessionId) === sig) {
+    return ''
+  }
+  if (chatSessionId) {
+    acpLastContextSignature.set(chatSessionId, sig)
+  }
+
+  const lines: string[] = [
+    '[OpsBox Workspace Context]',
+    'You are running inside OpsBox (a cross-platform DevOps & SSH terminal workspace).',
+  ]
+
+  if (panels.length > 0) {
+    lines.push('Active / locked terminal sessions in OpsBox:')
+    for (let i = 0; i < panels.length; i++) {
+      const p = panels[i]
+      const target = p.type === 'ssh' && p.config
+        ? `SSH ${p.config.user}@${p.config.host}:${p.config.port}`
+        : (p.config?.shellPath ? `local (${getShellName(p.config.shellPath)})` : p.type)
+      lines.push(`  ${i + 1}. "${p.title}" [${target}] sessionId="${p.sessionId}"`)
+    }
+  } else {
+    lines.push('No terminal tab is currently focused in OpsBox.')
+  }
+
+  if (attachMcp) {
+    lines.push(
+      'The `opsbox` MCP server is attached to this session (tools such as `list_sessions`, `list_connections`, `exec_command`, `uniterm_exec`, `list_remote_dir`, `download_file`, `upload_file`).',
+      'IMPORTANT: When the user asks to inspect, debug, run commands on, or check logs/status of their SSH server or OpsBox terminal, use the `opsbox` MCP tools targeting the `sessionId` listed above (or call `list_sessions` first) instead of running commands only on the local machine.'
+    )
+  } else {
+    lines.push('Note: `OpsBox MCP` is disabled for this ACP model, so OpsBox remote SSH/terminal MCP tools are unavailable unless you enable `OpsBox MCP` in Settings.')
+  }
+
+  lines.push('Present findings, diagnostics, and reports directly as Markdown in your chat response unless the user explicitly asks to write or save a local file.')
+
+  return lines.join('\n')
+}
+
 /**
  * Build the system prompt: static rules from store + lightweight shell guidance.
  * Dynamic context (shell banner, switch notices) goes into the user message.
@@ -492,13 +551,45 @@ function buildSkillIndex(): string {
 export async function runAgent(userInput: string, skillName?: string, skillBody?: string, commandBody?: string, attachments?: AIAttachment[]) {
   const store = useAIStore()
 
+  // A menu change applies to the next run, never halfway through a tool loop.
+  const configuration = captureChatConfiguration()
+
+  if (configuration?.model?.protocol === 'acp') {
+    if (userInput && store.pendingCommand) {
+      if (store.pendingCommand.acpRequestId) {
+        await rejectACPPermission()
+      } else {
+        store.addMessage({
+          id: `msg-${Date.now()}`,
+          role: 'tool',
+          content: 'User started a new conversation. Previous command was cancelled.',
+          tool_call_id: store.pendingCommand.toolId
+        })
+        store.clearPendingCommand()
+      }
+    }
+    if (!store.currentSessionId) {
+      store.createSession()
+    }
+    const isFreshSession = store.messages.length === 0
+    const dynamicContext = buildACPContext(!!configuration.model.acpAttachMcp, store.currentSessionId, isFreshSession)
+    await runACPAgent(configuration.model, userInput, {
+      skillName,
+      skillBody,
+      commandBody,
+      attachments,
+      dynamicContext: dynamicContext || undefined,
+      onDrainQueue: async (next) => {
+        await runAgent(next.content, next.skillName, next.skillBody, next.commandBody, next.attachments)
+      },
+    })
+    return
+  }
+
   if (!hasActiveSession()) {
     // 输入框已禁用，正常流程不会走到这里；兜底直接返回，不写入任何消息
     return
   }
-
-  // A menu change applies to the next run, never halfway through a tool loop.
-  const configuration = captureChatConfiguration()
 
   // Auto-reject any pending command/question from previous turn
   if (userInput && store.pendingCommand) {
@@ -1306,10 +1397,15 @@ export async function continueAgent() {
   await runAgent('')
 }
 
-export async function approveTool(_messageId: string) {
+export async function approveTool(_messageId: string, optionId?: string) {
   const store = useAIStore()
   const cmd = store.pendingCommand
   if (!cmd) return
+
+  if (cmd.acpRequestId) {
+    await approveACPPermission(optionId)
+    return
+  }
 
   if (!hasActiveSession()) {
     store.clearPendingCommand()
@@ -1372,6 +1468,11 @@ export function rejectTool(_messageId: string) {
   const store = useAIStore()
   const cmd = store.pendingCommand
   if (!cmd) return
+
+  if (cmd.acpRequestId) {
+    void rejectACPPermission()
+    return
+  }
 
   store.clearPendingCommand()
 

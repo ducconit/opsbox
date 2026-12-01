@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+	"github.com/ys-ll/uniterm/backend/acp"
 	"github.com/ys-ll/uniterm/backend/container"
 	"github.com/ys-ll/uniterm/backend/credentials"
 	"github.com/ys-ll/uniterm/backend/firewall"
@@ -150,6 +151,15 @@ type App struct {
 	mcpClient      *mcpclient.Manager
 	mcpClientStore *store.MCPClientStore
 	mcpClientOnce  stdsync.Once
+
+	// ACP (Agent Client Protocol) stdio client manager and ephemeral internal
+	// loopback MCP server/token for optionally attaching OpsBox's MCP endpoint.
+	acpOnce         stdsync.Once
+	acpManager      *acp.Manager
+	acpMCPMu        stdsync.Mutex
+	acpMCPServer    *mcp.Server
+	acpMCPToken     string
+	acpMCPTokenHash string
 	// Unified async foreground-job registry — the single execution engine for
 	// both the MCP server's foreground toolset and the built-in AI panel's
 	// execute path. Background non-PTY exec stays on the session mcpExec path.
@@ -1032,6 +1042,7 @@ func (a *App) shutdown() {
 	if a.mcpClient != nil {
 		a.mcpClient.CloseAll()
 	}
+	a.closeACP()
 	a.tunnelStartsMu.Lock()
 	a.tunnelsClosed = true
 	for _, request := range a.tunnelStarts {

@@ -227,8 +227,8 @@
           <div
             ref="editableRef"
             class="ai-editable"
-            :contenteditable="lockedPanels.length > 0 || currentIsTerminal ? 'true' : 'false'"
-            :data-placeholder="lockedPanels.length === 0 && !currentIsTerminal ? t('ai.noTerminalHint') : t('ai.placeholder')"
+            :contenteditable="canInput ? 'true' : 'false'"
+            :data-placeholder="!canInput ? t('ai.noTerminalHint') : (isACPModel && lockedPanels.length === 0 && !currentIsTerminal ? t('ai.acpPlaceholder') : t('ai.placeholder'))"
             @input="onEditableInput"
             @keydown="onKeydown"
             @paste="onPaste"
@@ -250,7 +250,7 @@
             <button
               class="ghost-btn hash-btn add-btn"
               :title="t('ai.addMenu')"
-              :disabled="lockedPanels.length === 0 && !currentIsTerminal"
+              :disabled="!canInput"
               @click.stop="addMenuRef?.toggle($event.currentTarget)"
             >
               <Plus :size="14" />
@@ -263,7 +263,7 @@
             <template v-if="settingsStore.settings.ai.models.length > 0">
               <button class="ghost-btn model-btn" :title="currentModelName" @click.stop="modelMenuRef?.toggle($event.currentTarget)">
                 <span>{{ currentModelName }}</span>
-                <span v-if="reasoningPreference.reasoningEffort !== 'default'" class="model-effort">{{ reasoningLabel(reasoningPreference.reasoningEffort) }}</span>
+                <span v-if="!isACPModel && reasoningPreference.reasoningEffort !== 'default'" class="model-effort">{{ reasoningLabel(reasoningPreference.reasoningEffort) }}</span>
                 <ChevronDown :size="12" />
               </button>
               <Menu ref="modelMenuRef" v-model:visible="modelMenuVisible">
@@ -275,15 +275,17 @@
                 >
                   <span>{{ m.name }}</span>
                 </MenuItem>
-                <MenuDivider />
-                <MenuSubmenu :label="`${t('ai.reasoningEffort')}: ${reasoningLabel(reasoningPreference.reasoningEffort)}`"
-                  :disabled="!settingsStore.activeModel || !!aiStore.pendingCommand || !!aiStore.pendingQuestion">
-                  <MenuItem v-for="effort in REASONING_EFFORTS" :key="effort"
-                    :class="{ active: reasoningPreference.reasoningEffort === effort }"
-                    @click.stop="selectReasoning({ reasoningEffort: effort as AIReasoningEffort })">
-                    {{ reasoningLabel(effort) }}
-                  </MenuItem>
-                </MenuSubmenu>
+                <template v-if="!isACPModel">
+                  <MenuDivider />
+                  <MenuSubmenu :label="`${t('ai.reasoningEffort')}: ${reasoningLabel(reasoningPreference.reasoningEffort)}`"
+                    :disabled="!settingsStore.activeModel || !!aiStore.pendingCommand || !!aiStore.pendingQuestion">
+                    <MenuItem v-for="effort in REASONING_EFFORTS" :key="effort"
+                      :class="{ active: reasoningPreference.reasoningEffort === effort }"
+                      @click.stop="selectReasoning({ reasoningEffort: effort as AIReasoningEffort })">
+                      {{ reasoningLabel(effort) }}
+                    </MenuItem>
+                  </MenuSubmenu>
+                </template>
                 <MenuDivider />
                 <MenuItem iconic :icon="Plus" @click="onModelSelect('__add_model__')">
                   {{ t('settings.addModel') }}
@@ -314,7 +316,7 @@
             <button
               v-if="!(busy && !inputText.trim())"
               class="send-btn"
-              :disabled="(!inputText.trim() && !hasSkillTag && !hasCommandTag && !attachments.length) || (lockedPanels.length === 0 && !currentIsTerminal)"
+              :disabled="(!inputText.trim() && !hasSkillTag && !hasCommandTag && !attachments.length) || !canInput"
               :title="busy ? t('ai.queue') : sendTooltip"
               @click="onSend"
             >
@@ -343,6 +345,7 @@ import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useI18n } from '../i18n'
 import { runAgent, approveTool, rejectTool, continueAgent, answerQuestion, dismissQuestion } from '../services/agent'
+import { cancelACPTurn, rejectACPPermission } from '../services/acpAgent'
 import { CancelChatStream, CancelAICompaction, SaveFileDialogFiltered, WriteFileBase64, ReadLocalAttachmentFile, ClipboardGetFiles, ClipboardReadFileChunkByID } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { AIAttachment, ExecutionMode, AIReasoningPreference, AIReasoningEffort } from '../types/ai'
 import { REASONING_EFFORTS, normalizeReasoning } from '../services/aiReasoning'
@@ -560,7 +563,7 @@ const aiDropHover = ref(false)
 let aiDropEnterCount = 0
 // Mirror the attach button's gating: no attachments on mobile or with no
 // terminal to send them with.
-const dropAllowed = computed(() => !isMobile && (lockedPanels.value.length > 0 || currentIsTerminal.value))
+const dropAllowed = computed(() => !isMobile && canInput.value)
 
 const nativeDrop = useNativeFileDrop({
   elementId: aiDropId,
@@ -1247,6 +1250,9 @@ const currentIsTerminal = computed(() => {
   }
   return false
 })
+
+const isACPModel = computed(() => settingsStore.activeModel?.protocol === 'acp')
+const canInput = computed(() => lockedPanels.value.length > 0 || currentIsTerminal.value || isACPModel.value)
 
 const currentTerminalLabel = computed(() => {
   const tab = tabStore.activeTab
@@ -2037,6 +2043,12 @@ async function onSend() {
 
 function onStop() {
   if (aiStore.pendingCommand) {
+    if (aiStore.pendingCommand.acpRequestId) {
+      void rejectACPPermission()
+      cancelACPTurn(aiStore.currentSessionId).catch(() => { /* ignore */ })
+      aiStore.clearQueue()
+      return
+    }
     const cmd = aiStore.pendingCommand
     aiStore.clearPendingCommand()
     aiStore.addMessage({
@@ -2053,13 +2065,16 @@ function onStop() {
     aiStore.clearQueue()
     return
   }
+  if (isACPModel.value && aiStore.currentSessionId) {
+    cancelACPTurn(aiStore.currentSessionId).catch(() => { /* ignore */ })
+  }
   CancelChatStream().catch(() => { /* ignore */ })
   if (aiStore.compactionRequestId) CancelAICompaction(aiStore.compactionRequestId).catch(() => { /* ignore */ })
   aiStore.stop()
 }
 
-async function onApprove(messageId: string) {
-  await approveTool(messageId)
+async function onApprove(messageId: string, optionId?: string) {
+  await approveTool(messageId, optionId)
   scrollToBottom()
 }
 

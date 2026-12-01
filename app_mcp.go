@@ -44,28 +44,31 @@ type MCPStatus struct {
 const mcpTokensFileName = "mcp.json"
 const mcpAuditFileName = "mcp-audit.log"
 
+func (a *App) buildMCPEnv(resolveToken func(string) string) mcp.Env {
+	return mcp.Env{
+		Sessions:        a.mcpSessionExec,
+		Commands:        a.mcpCommandOwner,
+		ListSessions:    a.mcpListSessions,
+		ListConnections: a.mcpListConnections,
+		Connect:         a.mcpConnect,
+		OpenTerminal:    a.mcpOpenTerminal,
+		Approve:         a.mcpApprove,
+		Audit:           a.mcpAudit,
+		Policy:          a.mcpPolicy,
+		ResolveToken:    resolveToken,
+		FileSession:     a.mcpFileSession,
+		Foreground:      a,
+		ExecMode:        a.mcpExecMode,
+		Capture:         a.CaptureScreen,
+		SendKey:         a.SendKey,
+		Collect:         a.StartForegroundCapture,
+	}
+}
+
 // mcpServer is lazily created once stores are ready.
 func (a *App) ensureMCPServer() *mcp.Server {
 	a.mcpOnce.Do(func() {
-		env := mcp.Env{
-			Sessions:        a.mcpSessionExec,
-			Commands:        a.mcpCommandOwner,
-			ListSessions:    a.mcpListSessions,
-			ListConnections: a.mcpListConnections,
-			Connect:         a.mcpConnect,
-			OpenTerminal:    a.mcpOpenTerminal,
-			Approve:         a.mcpApprove,
-			Audit:           a.mcpAudit,
-			Policy:          a.mcpPolicy,
-			ResolveToken:    a.mcpResolveToken,
-			FileSession:     a.mcpFileSession,
-			Foreground:      a,
-			ExecMode:        a.mcpExecMode,
-			Capture:         a.CaptureScreen,
-			SendKey:         a.SendKey,
-			Collect:         a.StartForegroundCapture,
-		}
-		a.mcpServer = mcp.NewServer(env)
+		a.mcpServer = mcp.NewServer(a.buildMCPEnv(a.mcpResolveToken))
 	})
 	return a.mcpServer
 }
@@ -230,6 +233,9 @@ func (a *App) mcpLoadTokens() map[string]mcp.TokenInfo {
 // re-reading mcp.json when its update timestamp changed (tokens generated/revoked
 // from the UI hot-reload).
 func (a *App) mcpResolveToken(hash string) string {
+	if a.resolveInternalACPMCPToken(hash) {
+		return "acp-internal"
+	}
 	a.mcpTokenCacheMu.Lock()
 	defer a.mcpTokenCacheMu.Unlock()
 	updatedAt, err := store.BlobUpdatedAt(a.dataDir, mcpTokensFileName)

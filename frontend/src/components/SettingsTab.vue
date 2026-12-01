@@ -1388,7 +1388,7 @@
               >
                 <span class="model-name">{{ model.name }}</span>
               </el-radio>
-              <span class="model-detail">{{ model.model }} @ {{ model.baseURL }}</span>
+              <span class="model-detail">{{ model.protocol === 'acp' ? `${model.model ? model.model + ' · ' : ''}acp://${model.acpCommand || ''}${(model.acpArgs || []).length ? ' ' + model.acpArgs!.join(' ') : ''}` : `${model.model} @ ${model.baseURL}` }}</span>
             </div>
             <div class="model-actions">
               <el-button link :title="t('common.copy')" @click="duplicateModel(model)">
@@ -1684,44 +1684,64 @@
             <el-option label="Anthropic Messages API" value="anthropic" />
             <el-option label="OpenAI Chat Completions API" value="openai" />
             <el-option label="OpenAI Responses API" value="responses" />
+            <el-option label="Agent Client Protocol (ACP / stdio)" value="acp" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="t('settings.modelBaseURL')">
-          <el-input v-model="modelForm.baseURL" :placeholder="modelForm.protocol === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'" />
-        </el-form-item>
-        <el-form-item :label="t('settings.modelUserAgent')">
-          <el-select v-model="modelForm.userAgent" style="width: 100%" filterable allow-create>
-            <el-option
-              v-for="ua in USER_AGENT_PRESETS"
-              :key="ua.value"
-              :label="ua.label"
-              :value="ua.value"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="t('settings.modelApiKey')">
-          <el-input v-model="modelForm.apiKey" type="password" show-password />
-        </el-form-item>
-        <el-form-item :label="t('conn.proxy')">
-          <div class="inline-add-row">
-            <el-select v-model="modelForm.proxyId" clearable filterable style="flex: 1; min-width: 0" :placeholder="t('settings.modelProxyPlaceholder')">
-              <el-option :label="t('conn.proxySystemOption')" value="system" />
+        <template v-if="modelForm.protocol === 'acp'">
+          <el-form-item :label="t('settings.acpCommand')">
+            <el-input v-model="modelForm.acpCommand" :placeholder="t('settings.acpCommandPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('settings.acpArgs')">
+            <el-input v-model="modelForm.acpArgsText" :placeholder="t('settings.acpArgsPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('settings.acpCwd')">
+            <el-input v-model="modelForm.acpCwd" :placeholder="t('settings.acpCwdPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('settings.acpAttachMcp')">
+            <div>
+              <el-switch v-model="modelForm.acpAttachMcp" />
+              <div class="setting-desc">{{ t('settings.acpAttachMcpHint') }}</div>
+            </div>
+          </el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item :label="t('settings.modelBaseURL')">
+            <el-input v-model="modelForm.baseURL" :placeholder="modelForm.protocol === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'" />
+          </el-form-item>
+          <el-form-item :label="t('settings.modelUserAgent')">
+            <el-select v-model="modelForm.userAgent" style="width: 100%" filterable allow-create>
               <el-option
-                v-for="p in proxyStore.proxies"
-                :key="p.id"
-                :label="`${p.name} (${p.kind} ${p.host}:${p.port})`"
-                :value="p.id"
-                :disabled="p.enabled === false"
+                v-for="ua in USER_AGENT_PRESETS"
+                :key="ua.value"
+                :label="ua.label"
+                :value="ua.value"
               />
             </el-select>
-            <el-button class="inline-add-btn" :title="t('conn.newProxy')" @click="modelProxyDialogVisible = true">
-              <Plus :size="'0.875rem'" />
-            </el-button>
-          </div>
-        </el-form-item>
-        <el-form-item :label="t('settings.modelSessionHeader')">
-          <el-input v-model="modelForm.sessionHeader" :placeholder="t('settings.modelSessionHeaderPlaceholder')" />
-        </el-form-item>
+          </el-form-item>
+          <el-form-item :label="t('settings.modelApiKey')">
+            <el-input v-model="modelForm.apiKey" type="password" show-password />
+          </el-form-item>
+          <el-form-item :label="t('conn.proxy')">
+            <div class="inline-add-row">
+              <el-select v-model="modelForm.proxyId" clearable filterable style="flex: 1; min-width: 0" :placeholder="t('settings.modelProxyPlaceholder')">
+                <el-option :label="t('conn.proxySystemOption')" value="system" />
+                <el-option
+                  v-for="p in proxyStore.proxies"
+                  :key="p.id"
+                  :label="`${p.name} (${p.kind} ${p.host}:${p.port})`"
+                  :value="p.id"
+                  :disabled="p.enabled === false"
+                />
+              </el-select>
+              <el-button class="inline-add-btn" :title="t('conn.newProxy')" @click="modelProxyDialogVisible = true">
+                <Plus :size="'0.875rem'" />
+              </el-button>
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('settings.modelSessionHeader')">
+            <el-input v-model="modelForm.sessionHeader" :placeholder="t('settings.modelSessionHeaderPlaceholder')" />
+          </el-form-item>
+        </template>
         <el-form-item :label="t('settings.modelModel')">
           <div class="model-fetch-row">
             <el-select
@@ -1731,7 +1751,7 @@
               allow-create
               default-first-option
               :reserve-keyword="false"
-              :placeholder="t('settings.modelModelPlaceholder')"
+              :placeholder="modelForm.protocol === 'acp' ? t('settings.acpModelPlaceholder') : t('settings.modelModelPlaceholder')"
             >
               <el-option
                 v-for="s in modelSelectOptions"
@@ -1838,7 +1858,8 @@ import { isWebServerMode, openExternalUrl, pickAndStageLocalFileInBrowser } from
 // MCP server exposure); resolve once at setup and reuse in templates.
 const webServerMode = ref(false)
 isWebServerMode().then((v) => { webServerMode.value = v })
-import { FetchModels, ChatCompletion, GetPlatform, GetAllFonts, GetDefaultSessionLogDir, OpenDirectoryDialog, OpenFileDialogFiltered, SetBackgroundImage, ClearBackgroundImage, GetBackgroundImage, RelaunchApp, ListExternalEditors, GenerateMCPToken, RevokeMCPToken, ListMCPTokens, GetMCPStatus, ListMCPClients, SaveMCPClient, UpdateMCPClient, RemoveMCPClient, TestMCPClient, MCPClientStatuses } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { FetchModels, ChatCompletion, ACPTestConnection, ACPListModels, GetPlatform, GetAllFonts, GetDefaultSessionLogDir, OpenDirectoryDialog, OpenFileDialogFiltered, SetBackgroundImage, ClearBackgroundImage, GetBackgroundImage, RelaunchApp, ListExternalEditors, GenerateMCPToken, RevokeMCPToken, ListMCPTokens, GetMCPStatus, ListMCPClients, SaveMCPClient, UpdateMCPClient, RemoveMCPClient, TestMCPClient, MCPClientStatuses } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { ClientConfig as ACPClientConfig } from '../../bindings/github.com/ys-ll/uniterm/backend/acp/models'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useSyncStore, SYNC_FILE_ITEMS, LEGACY_SCOPE } from '../stores/syncStore'
 import { useLocalStateStore } from '../stores/localStateStore'
@@ -3107,11 +3128,39 @@ const modelForm = reactive({
   baseURL: 'https://opencode.ai/zen/v1',
   model: 'big-pickle',
   apiKey: '',
-  protocol: 'openai' as 'anthropic' | 'openai' | 'responses',
+  protocol: 'openai' as 'anthropic' | 'openai' | 'responses' | 'acp',
   userAgent: 'opencode' as string,
   proxyId: '' as string,
   sessionHeader: '' as string,
+  acpCommand: '',
+  acpArgsText: '',
+  acpCwd: '',
+  acpAttachMcp: true,
 })
+
+function parseACPArgs(text: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quote) {
+      if (ch === quote) quote = null
+      else cur += ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (/\s/.test(ch)) {
+      if (cur) {
+        out.push(cur)
+        cur = ''
+      }
+    } else {
+      cur += ch
+    }
+  }
+  if (cur) out.push(cur)
+  return out
+}
 
 // ── Provider quick presets ───────────────────────────────────────
 // Provider-level presets: picking an entry fills in the display name,
@@ -3124,10 +3173,13 @@ interface ProviderEndpoint {
   labelKey?: string
   /** Raw label, kept in English for plan names ("Coding Plan", "Agent Plan"). */
   label?: string
-  protocol: 'anthropic' | 'openai' | 'responses'
+  protocol: 'anthropic' | 'openai' | 'responses' | 'acp'
   baseURL: string
   defaultModel?: string
   userAgent?: string
+  acpCommand?: string
+  acpArgs?: string[]
+  acpAttachMcp?: boolean
 }
 
 interface ProviderPreset {
@@ -3250,6 +3302,18 @@ const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
     name: 'LM Studio',
     endpoints: [{ labelKey: EP_PAYG, protocol: 'openai', baseURL: 'http://localhost:1234/v1' }],
   },
+  antigravity: {
+    name: 'Antigravity CLI',
+    endpoints: [{ label: 'ACP (stdio)', protocol: 'acp', baseURL: '', acpCommand: 'agy', acpArgs: ['acp', '--stdio'], acpAttachMcp: true }],
+  },
+  opencode_acp: {
+    name: 'OpenCode CLI',
+    endpoints: [{ label: 'ACP (stdio)', protocol: 'acp', baseURL: '', acpCommand: 'opencode', acpArgs: ['acp'], acpAttachMcp: true }],
+  },
+  gemini_acp: {
+    name: 'Gemini CLI',
+    endpoints: [{ label: 'ACP (stdio)', protocol: 'acp', baseURL: '', acpCommand: 'gemini', acpArgs: ['--experimental-acp'], acpAttachMcp: true }],
+  },
 }
 
 const selectedProvider = ref('custom')
@@ -3268,6 +3332,11 @@ const PROVIDER_GROUPS: { key: string; nameKey: string; providers: string[] }[] =
     key: 'local',
     nameKey: 'settings.providerGroupLocal',
     providers: ['ollama', 'vllm', 'lmstudio'],
+  },
+  {
+    key: 'acp',
+    nameKey: 'settings.providerGroupACP',
+    providers: ['antigravity', 'opencode_acp', 'gemini_acp'],
   },
 ]
 
@@ -3311,6 +3380,16 @@ function onProviderSelect(index: string) {
   if (endpoint.userAgent) {
     modelForm.userAgent = endpoint.userAgent
   }
+  if (endpoint.protocol === 'acp') {
+    modelForm.acpCommand = endpoint.acpCommand ?? ''
+    modelForm.acpArgsText = (endpoint.acpArgs ?? []).join(' ')
+    modelForm.acpCwd = ''
+    modelForm.acpAttachMcp = endpoint.acpAttachMcp ?? true
+  } else {
+    modelForm.acpCommand = ''
+    modelForm.acpArgsText = ''
+    modelForm.acpCwd = ''
+  }
   // Clear any stale fetched model suggestions so "Fetch models" starts fresh.
   modelSuggestions.value = []
 }
@@ -3330,7 +3409,13 @@ function editModel(model: AIModelConfig) {
   selectedProvider.value = 'custom'
   testResult.value = null
   testError.value = ''
-  Object.assign(modelForm, { ...model })
+  Object.assign(modelForm, {
+    ...model,
+    acpCommand: model.acpCommand || '',
+    acpArgsText: (model.acpArgs || []).join(' '),
+    acpCwd: model.acpCwd || '',
+    acpAttachMcp: model.acpAttachMcp ?? true,
+  })
   showModelForm.value = true
 }
 
@@ -3361,19 +3446,27 @@ function duplicateModel(model: AIModelConfig) {
 }
 
 function saveModel() {
+  const isACP = modelForm.protocol === 'acp'
+  const payload: Omit<AIModelConfig, 'id'> = {
+    name: modelForm.name || 'Unnamed',
+    baseURL: isACP ? '' : modelForm.baseURL,
+    model: modelForm.model,
+    apiKey: isACP ? '' : modelForm.apiKey,
+    protocol: modelForm.protocol,
+    userAgent: isACP ? undefined : (modelForm.userAgent || undefined),
+    proxyId: isACP ? undefined : (modelForm.proxyId || undefined),
+    sessionHeader: isACP ? undefined : (modelForm.sessionHeader || undefined),
+    acpCommand: isACP ? modelForm.acpCommand.trim() : undefined,
+    acpArgs: isACP ? parseACPArgs(modelForm.acpArgsText) : undefined,
+    acpCwd: isACP ? (modelForm.acpCwd.trim() || undefined) : undefined,
+    acpAttachMcp: isACP ? modelForm.acpAttachMcp : undefined,
+  }
   if (editingModel.value) {
-    settingsStore.updateModel(editingModel.value.id, { ...modelForm })
+    settingsStore.updateModel(editingModel.value.id, payload)
   } else {
     settingsStore.addModel({
       id: `model-${Date.now()}`,
-      name: modelForm.name || 'Unnamed',
-      baseURL: modelForm.baseURL,
-      model: modelForm.model,
-      apiKey: modelForm.apiKey,
-      protocol: modelForm.protocol,
-      userAgent: modelForm.userAgent || undefined,
-      proxyId: modelForm.proxyId || undefined,
-      sessionHeader: modelForm.sessionHeader || undefined
+      ...payload,
     })
   }
   showModelForm.value = false
@@ -3391,10 +3484,41 @@ function resetModelForm() {
   modelForm.userAgent = 'opencode'
   modelForm.proxyId = ''
   modelForm.sessionHeader = ''
+  modelForm.acpCommand = ''
+  modelForm.acpArgsText = ''
+  modelForm.acpCwd = ''
+  modelForm.acpAttachMcp = true
   modelSuggestions.value = []
 }
 
 async function fetchModelList() {
+  if (modelForm.protocol === 'acp') {
+    if (!modelForm.acpCommand.trim()) {
+      msg.warning(t('settings.acpFetchModelsHint'))
+      return
+    }
+    modelFetching.value = true
+    modelSuggestions.value = []
+    try {
+      const models = await ACPListModels(new ACPClientConfig({
+        command: modelForm.acpCommand.trim(),
+        args: parseACPArgs(modelForm.acpArgsText),
+        cwd: modelForm.acpCwd.trim(),
+        attachMcp: false,
+      }))
+      modelSuggestions.value = (models || []).map(m => ({
+        value: m.modelId,
+        label: m.name || m.modelId,
+      }))
+      msg.success(t('settings.fetchModelsSuccess', { count: modelSuggestions.value.length }))
+    } catch (e: any) {
+      msg.error(backendErrorText(e) || t('settings.fetchModelsFailed'))
+    } finally {
+      modelFetching.value = false
+    }
+    return
+  }
+
   if (!modelForm.apiKey || !modelForm.baseURL) {
     msg.warning(t('settings.fetchModelsHint'))
     return
@@ -3416,6 +3540,40 @@ async function fetchModelList() {
 }
 
 async function testConnection() {
+  if (modelForm.protocol === 'acp') {
+    if (!modelForm.acpCommand.trim()) {
+      msg.warning(t('settings.acpTestHint'))
+      return
+    }
+    testingConnection.value = true
+    testResult.value = null
+    testError.value = ''
+    try {
+      const res = await ACPTestConnection(new ACPClientConfig({
+        command: modelForm.acpCommand.trim(),
+        args: parseACPArgs(modelForm.acpArgsText),
+        cwd: modelForm.acpCwd.trim(),
+        model: modelForm.model.trim(),
+        attachMcp: false,
+      }))
+      if (res?.models?.length && modelSuggestions.value.length === 0) {
+        modelSuggestions.value = res.models.map(m => ({
+          value: m.modelId,
+          label: m.name || m.modelId,
+        }))
+      }
+      testResult.value = true
+      msg.success(t('settings.testSuccess'))
+    } catch (e: any) {
+      testResult.value = false
+      testError.value = backendErrorText(e)
+      msg.error(t('settings.testFailed'))
+    } finally {
+      testingConnection.value = false
+    }
+    return
+  }
+
   if (!modelForm.apiKey || !modelForm.baseURL || !modelForm.model) {
     msg.warning(t('settings.testConnectionHint'))
     return

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, reactive, watch } from 'vue'
 import type { AIAttachment, AIMessage, AIContextSummary, ExecutionMode, AISession, AIAgentStatus } from '../types/ai'
 import { activeHistory } from '../services/aiContext'
-import { SaveAISessions, LoadAISessions } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { SaveAISessions, LoadAISessions, ACPCloseSession } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { buildUserContent, redactAttachmentsForLog } from '../services/attachments'
 import { useLocalStateStore } from './localStateStore'
 import { useTabStore } from './tabStore'
@@ -181,6 +181,8 @@ export const useAIStore = defineStore('ai', () => {
     control?: 'ctrl_c' | 'ctrl_d' | 'enter'
     sendEnter?: boolean
     sendInput?: string
+    acpRequestId?: string
+    acpOptions?: Array<{ optionId: string; name: string; kind?: string }>
   }
   const pendingCommand = ref<PendingCommand | null>(null)
   const pendingQuestion = ref<{
@@ -344,6 +346,7 @@ export const useAIStore = defineStore('ai', () => {
     contextStats.value = null
     messages.value = []
     if (currentSessionId.value) {
+      ACPCloseSession(currentSessionId.value).catch(() => { /* ignore */ })
       const s = sessions.value.find(s => s.id === currentSessionId.value)
       if (s) {
         s.messages = []
@@ -511,6 +514,7 @@ export const useAIStore = defineStore('ai', () => {
   }
 
   function deleteSession(sessionId: string) {
+    ACPCloseSession(sessionId).catch(() => { /* ignore */ })
     const idx = sessions.value.findIndex(s => s.id === sessionId)
     if (idx === -1) return
     sessions.value.splice(idx, 1)

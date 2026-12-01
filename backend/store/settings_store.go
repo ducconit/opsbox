@@ -161,6 +161,13 @@ type AIModelConfig struct {
 	// for gateways that do prompt caching / sticky routing per session
 	// (issue #1170). Empty = no such header.
 	SessionHeader string `json:"sessionHeader,omitempty"`
+
+	// ACP (Agent Client Protocol) stdio subprocess settings used when
+	// Protocol == "acp". Empty/false for HTTP model entries.
+	ACPCommand   string   `json:"acpCommand,omitempty"`
+	ACPArgs      []string `json:"acpArgs,omitempty"`
+	ACPCwd       string   `json:"acpCwd,omitempty"`
+	ACPAttachMCP bool     `json:"acpAttachMcp,omitempty"`
 }
 
 type AISettings struct {

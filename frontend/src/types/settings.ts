@@ -150,7 +150,7 @@ export interface AIModelConfig {
   apiKey: string
   baseURL: string
   model: string
-  protocol: 'anthropic' | 'openai' | 'responses'
+  protocol: 'anthropic' | 'openai' | 'responses' | 'acp'
   // See the persistence-contract note on TerminalSettings: this field MUST
   // also exist in the Go AIModelConfig (backend/store/settings_store.go).
   userAgent?: string
@@ -162,6 +162,12 @@ export interface AIModelConfig {
   // prompt caching / sticky routing per session (issue #1170).
   // Empty/undefined = no such header.
   sessionHeader?: string
+  // ACP (Agent Client Protocol) stdio subprocess configuration used when
+  // protocol === 'acp'.
+  acpCommand?: string
+  acpArgs?: string[]
+  acpCwd?: string
+  acpAttachMcp?: boolean
 }
 
 export const USER_AGENT_PRESETS: { label: string; value: string }[] = [

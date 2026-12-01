@@ -109,8 +109,18 @@
           </div>
           <code class="tool-args">{{ pendingCmd.command }}</code>
           <div class="tool-actions">
-            <el-button type="primary" @click="handleApprove">{{ t('ai.run') }}</el-button>
-            <el-button @click="handleReject">{{ t('ai.skip') }}</el-button>
+            <template v-if="pendingCmd.acpOptions?.length">
+              <el-button
+                v-for="opt in pendingCmd.acpOptions"
+                :key="opt.optionId"
+                :type="opt.kind?.startsWith('allow') ? 'primary' : undefined"
+                @click="opt.kind?.startsWith('reject') ? handleReject() : handleApprove(opt.optionId)"
+              >{{ opt.name }}</el-button>
+            </template>
+            <template v-else>
+              <el-button type="primary" @click="handleApprove()">{{ t('ai.run') }}</el-button>
+              <el-button @click="handleReject">{{ t('ai.skip') }}</el-button>
+            </template>
           </div>
         </div>
       </div>
@@ -261,7 +271,7 @@ import type { AIMessage } from '../types/ai'
 
 const props = defineProps<{ message: AIMessage; searchText?: string }>()
 const emit = defineEmits<{
-  (e: 'approve', messageId: string): void
+  (e: 'approve', messageId: string, optionId?: string): void
   (e: 'reject', messageId: string): void
   (e: 'continue'): void
   (e: 'answer', selectedLabels: string[], customText?: string): void
@@ -418,8 +428,8 @@ function handleDismiss() {
   emit('dismiss')
 }
 
-function handleApprove() {
-  emit('approve', props.message.id)
+function handleApprove(optionId?: string) {
+  emit('approve', props.message.id, optionId)
 }
 
 function handleReject() {
@@ -1265,6 +1275,7 @@ function escapeHtml(text: string): string {
 }
 .tool-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.5rem;
 }
