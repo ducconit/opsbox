@@ -12,7 +12,7 @@ on:
 jobs:
   update:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    if: github.repository == 'ys-ll/uniterm' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
     steps:
       - name: Checkout scoop bucket repo
         uses: actions/checkout@v7

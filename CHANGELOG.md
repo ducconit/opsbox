@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.0
+
+### What's Changed
+
+**Highlights**
+
+- **OpsBox Identity**: Complete rebrand to **OpsBox** (`ducconit/opsbox`, Apache-2.0), preserving upstream attribution and module compatibility.
+- **ACP (Agent Client Protocol) v1 Client**: Connect the built-in AI Sidebar directly to local ACP CLI agents (**Antigravity CLI**, **OpenCode CLI**, **Gemini CLI**, or custom stdio agents) with streaming thinking/tool/text output, interactive permission approval, `configOptions` + `session/set_config_option` model discovery/switching, and automatic internal loopback OpsBox MCP attachment for SSH/terminal control.
+- **SQLite Storage Migration**: Migrated local stores and headless gateway users to SQLite (`opsbox.db`).
+- **Multi-Window Workspace & Tab Tear-Off**: Added multi-window workspace popout, pointer-driven tab tear-off (including Wayland/GTK4 instant popout), and duplicate popout window prevention.
+- **Cross-VPS SFTP Transfer**: Added direct cross-VPS file transfer support across connected sessions.
+
 ## v1.12.4
 
 ### What's Changed

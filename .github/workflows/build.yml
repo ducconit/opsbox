@@ -16,6 +16,8 @@ permissions:
 
 jobs:
   build:
+    env:
+      PACKAGE_MANAGER: npm
     strategy:
       fail-fast: false
       matrix:
@@ -162,10 +164,10 @@ jobs:
         shell: bash
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
-          wails3 build VERSION="$VERSION"                 # bin/uniTerm.exe (amd64)
-          mv bin/uniTerm.exe bin/uniTerm-amd64.exe
-          wails3 build VERSION="$VERSION" ARCH=arm64      # bin/uniTerm.exe (arm64)
-          mv bin/uniTerm.exe bin/uniTerm-arm64.exe
+          wails3 build VERSION="$VERSION"                 # bin/OpsBox.exe (amd64)
+          mv bin/OpsBox.exe bin/OpsBox-amd64.exe
+          wails3 build VERSION="$VERSION" ARCH=arm64      # bin/OpsBox.exe (arm64)
+          mv bin/OpsBox.exe bin/OpsBox-arm64.exe
           echo "AMD64|ARM64 built:"; ls -la bin/
 
       - name: Build (Linux)
@@ -173,12 +175,12 @@ jobs:
         shell: bash
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
-          # Native CGO build on the matching-arch runner → bin/uniTerm.
+          # Native CGO build on the matching-arch runner → bin/OpsBox.
           # gtk3 = legacy WebKit2GTK 4.1 stack (the only one ubuntu-24.04 provides).
           pkg-config --modversion webkit2gtk-4.1
           wails3 build GOOS=linux VERSION="$VERSION" EXTRA_TAGS=gtk3
-          chmod +x bin/uniTerm
-          echo "Linux binary:"; ls -la bin/uniTerm
+          chmod +x bin/OpsBox
+          echo "Linux binary:"; ls -la bin/OpsBox
 
       - name: Build (macOS)
         if: matrix.slug == 'darwin'
@@ -187,23 +189,23 @@ jobs:
           export PATH="$(go env GOPATH)/bin:$PATH"
           # Universal binary (arm64 + amd64 via lipo); then a per-arch .app
           # bundle from Info.plist. Each single-arch .app is what gets packaged
-          # into its own dmg below (matches the v1.8.0 single-arch dmgs).
+          # into its own dmg below.
           wails3 task darwin:build:universal VERSION="$VERSION"
           for arch in amd64 arm64; do
-            cp "bin/uniTerm-$arch" bin/uniTerm
+            cp "bin/OpsBox-$arch" bin/OpsBox
             wails3 task darwin:create:app:bundle
-            mv bin/uniTerm.app "bin/uniTerm-$arch.app"
+            mv bin/OpsBox.app "bin/OpsBox-$arch.app"
           done
-          ls -la bin/uniTerm-amd64.app/Contents/MacOS bin/uniTerm-arm64.app/Contents/MacOS
+          ls -la bin/OpsBox-amd64.app/Contents/MacOS bin/OpsBox-arm64.app/Contents/MacOS
 
           # Self-update payloads: bare app-bundle binary per arch, matching
           # what the in-app updater downloads, verifies and ad-hoc re-signs.
-          # -j junk-paths so the zip root holds just the "uniTerm" executable.
+          # -j junk-paths so the zip root holds just the "OpsBox" executable.
           for arch in amd64 arm64; do
-            zip -q -j "uniterm-darwin-${arch}-${VERSION}.zip" \
-              "bin/uniTerm-${arch}.app/Contents/MacOS/uniTerm"
+            zip -q -j "opsbox-darwin-${arch}-${VERSION}.zip" \
+              "bin/OpsBox-${arch}.app/Contents/MacOS/OpsBox"
           done
-          ls -la uniterm-darwin-*.zip
+          ls -la opsbox-darwin-*.zip
 
       - name: Build (Android)
         if: matrix.slug == 'android'
@@ -228,7 +230,7 @@ jobs:
           # on the build -> compile:go:shared hop, silently producing a
           # -tags android,debug library (broken WebView asset serving).
           if [ -n "${ANDROID_KEYSTORE_FILE_B64:-}" ]; then
-            KS="$GITHUB_WORKSPACE/uniterm-release.keystore"
+            KS="$GITHUB_WORKSPACE/opsbox-release.keystore"
             echo "$ANDROID_KEYSTORE_FILE_B64" | base64 -d > "$KS"
             export ANDROID_KEYSTORE_FILE="$KS"
             echo "Signing with release keystore (alias: $ANDROID_KEY_ALIAS)"
@@ -236,12 +238,12 @@ jobs:
             echo "WARNING: no ANDROID_KEYSTORE_FILE secret — falling back to the runner debug keystore"
           fi
           wails3 task android:package PRODUCTION=true
-          # Match the desktop convention: uniterm-<os>-<arch>-<version>.apk.
+          # Match the desktop convention: opsbox-<os>-<arch>-<version>.apk.
           # Stage at the workspace root: the Upload artifact step globs
-          # uniterm-*.apk there, so a copy left under bin/ matches nothing
+          # opsbox-*.apk there, so a copy left under bin/ matches nothing
           # and no artifact gets uploaded (only a warning is emitted).
-          mv bin/uniTerm.apk "uniterm-android-arm64-${VERSION}.apk"
-          ls -la uniterm-android-*.apk
+          mv bin/OpsBox.apk "opsbox-android-arm64-${VERSION}.apk"
+          ls -la opsbox-android-*.apk
 
       - name: Package (macOS)
         if: matrix.slug == 'darwin'
@@ -251,14 +253,14 @@ jobs:
           # separate volume and hdiutil regularly ran out of space there for a
           # large .app. Fall back to a zipped .app when hdiutil still fails.
           for arch in amd64 arm64; do
-            APP="bin/uniTerm-$arch.app"
-            chmod +x "$APP/Contents/MacOS/uniTerm"
+            APP="bin/OpsBox-$arch.app"
+            chmod +x "$APP/Contents/MacOS/OpsBox"
 
             STAGE="${{ github.workspace }}/dmg_staging_${arch}"
             mkdir -p "$STAGE"
-            cp -R "$APP" "$STAGE/uniTerm.app"
+            cp -R "$APP" "$STAGE/OpsBox.app"
             ln -s /Applications "$STAGE/Applications"
-            if hdiutil create -volname uniTerm -srcfolder "$STAGE" -ov -format UDZO "uniterm-darwin-${arch}-${VERSION}.dmg"; then
+            if hdiutil create -volname OpsBox -srcfolder "$STAGE" -ov -format UDZO "opsbox-darwin-${arch}-${VERSION}.dmg"; then
               echo "dmg created ($arch)"
             else
               # Same filename as the bare-binary zip above — the fallback
@@ -266,8 +268,8 @@ jobs:
               # installable and a valid in-app update payload (the updater
               # picks the executable out of the bundle by name).
               echo "hdiutil dmg failed ($arch) — shipping zipped .app instead"
-              rm -f "uniterm-darwin-${arch}-${VERSION}.zip"
-              ditto -c -k --sequesterRsrc --keepParent "$APP" "uniterm-darwin-${arch}-${VERSION}.zip"
+              rm -f "opsbox-darwin-${arch}-${VERSION}.zip"
+              ditto -c -k --sequesterRsrc --keepParent "$APP" "opsbox-darwin-${arch}-${VERSION}.zip"
             fi
             rm -rf "$STAGE"
           done
@@ -294,8 +296,8 @@ jobs:
           $env:Path = "C:\Program Files (x86)\NSIS\Bin;$env:Path"
           $VERSION = "${{ env.VERSION }}"
           $ROOT = $env:GITHUB_WORKSPACE
-          $AMD64_BIN = Join-Path $ROOT 'bin\uniTerm-amd64.exe'
-          $ARM64_BIN = Join-Path $ROOT 'bin\uniTerm-arm64.exe'
+          $AMD64_BIN = Join-Path $ROOT 'bin\OpsBox-amd64.exe'
+          $ARM64_BIN = Join-Path $ROOT 'bin\OpsBox-arm64.exe'
           $NSI = Join-Path $ROOT 'build\windows\installer\project.nsi'
 
           # compress amd64 with upx; arm64 is left uncompressed because
@@ -313,18 +315,18 @@ jobs:
           & makensis "-DVERSION=$VERSION" "-DARG_WAILS_ARM64_BINARY=$ARM64_BIN" "-DVCXSRV_DIR=$VCXSRV_DIR" $NSI
 
           foreach ($arch in @('amd64', 'arm64')) {
-            $srcExe = Join-Path $ROOT "bin\uniTerm-$arch.exe"
-            $srcInstaller = Join-Path $ROOT "build\bin\uniTerm-$arch-installer.exe"
+            $srcExe = Join-Path $ROOT "bin\OpsBox-$arch.exe"
+            $srcInstaller = Join-Path $ROOT "build\bin\OpsBox-$arch-installer.exe"
 
             # portable zip
             New-Item -ItemType Directory -Force -Path dist_tmp | Out-Null
-            Copy-Item $srcExe "dist_tmp\uniTerm.exe"
+            Copy-Item $srcExe "dist_tmp\OpsBox.exe"
             Copy-Item -Recurse $VCXSRV_DIR "dist_tmp\plugins\vcxsrv"
-            Compress-Archive -Path dist_tmp\* -DestinationPath "uniterm-windows-$arch-portable-$VERSION.zip" -Force
+            Compress-Archive -Path dist_tmp\* -DestinationPath "opsbox-windows-$arch-portable-$VERSION.zip" -Force
             Remove-Item -Recurse -Force dist_tmp
 
             # rename NSIS installer
-            Move-Item $srcInstaller "uniterm-windows-$arch-installer-$VERSION.exe"
+            Move-Item $srcInstaller "opsbox-windows-$arch-installer-$VERSION.exe"
           }
 
       - name: Package (Linux, nfpm)
@@ -332,10 +334,10 @@ jobs:
         run: |
           ARCH=${{ matrix.slug == 'linux-amd64' && 'amd64' || 'arm64' }}
           NFPM_ARCH=${{ matrix.slug == 'linux-amd64' && 'x86_64' || 'arm64' }}
-          upx --best --lzma bin/uniTerm
+          upx --best --lzma bin/OpsBox
 
           cd bin
-          tar czf ../uniterm-linux-${ARCH}-${VERSION}.tar.gz uniTerm
+          tar czf ../opsbox-linux-${ARCH}-${VERSION}.tar.gz OpsBox
           cd ..
 
           NFPM_VER="2.46.3"
@@ -345,14 +347,14 @@ jobs:
           chmod +x /usr/local/bin/nfpm
 
           cat > nfpm.yaml << EOF
-          name: uniterm
+          name: opsbox
           arch: ${ARCH}
           platform: linux
           version: ${VERSION}
-          maintainer: uniTerm <uniTerm@uniterm.net>
-          description: Lightweight all-in-one terminal emulator with built-in AI Agent
-          homepage: https://uniterm.net
-          license: Proprietary
+          maintainer: DNT <ducconit>
+          description: OpsBox - Local-First DevOps Workspace with Built-in AI Agent
+          homepage: https://github.com/ducconit/opsbox
+          license: Apache-2.0
           depends:
             - libgtk-3-0
             - libwebkit2gtk-4.1-0
@@ -362,34 +364,34 @@ jobs:
                 - gtk3
                 - webkit2gtk4.1
           contents:
-            - src: bin/uniTerm
-              dst: /usr/bin/uniterm
-            - src: build/linux/org.wails.uniterm.desktop
-              dst: /usr/share/applications/org.wails.uniterm.desktop
+            - src: bin/OpsBox
+              dst: /usr/bin/opsbox
+            - src: build/linux/org.wails.opsbox.desktop
+              dst: /usr/share/applications/org.wails.opsbox.desktop
             - src: build/linux/icons/hicolor
               dst: /usr/share/icons/hicolor
           EOF
 
           nfpm package --config nfpm.yaml --packager deb \
-            --target "uniterm-linux-${ARCH}-${VERSION}.deb"
+            --target "opsbox-linux-${ARCH}-${VERSION}.deb"
           nfpm package --config nfpm.yaml --packager rpm \
-            --target "uniterm-linux-${ARCH}-${VERSION}.rpm"
+            --target "opsbox-linux-${ARCH}-${VERSION}.rpm"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: uniTerm-${{ matrix.slug }}
+          name: OpsBox-${{ matrix.slug }}
           # Fail loudly instead of silently uploading nothing when the
           # globs below miss (an empty artifact previously hid a lost APK).
           if-no-files-found: error
           path: |
-            uniterm-*.zip
-            uniterm-*.tar.gz
-            uniterm-*.exe
-            uniterm-*.dmg
-            uniterm-*.deb
-            uniterm-*.rpm
-            uniterm-*.apk
+            opsbox-*.zip
+            opsbox-*.tar.gz
+            opsbox-*.exe
+            opsbox-*.dmg
+            opsbox-*.deb
+            opsbox-*.rpm
+            opsbox-*.apk
 
   release:
     needs: [build, docker]
@@ -414,15 +416,14 @@ jobs:
           # Platform builds only — skips the dockerbuild record artifact
           # that docker/build-push-action uploads on its own. Docker image
           # archives are fetched separately below, next to the release files.
-          pattern: uniTerm-*
+          pattern: OpsBox-*
 
       - name: Collect release files
         run: |
           find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.apk' \) -exec mv {} . \;
-          ls -la uniterm-*
+          ls -la opsbox-*
           # checksums.txt powers the in-app updater's SHA256 verification.
-          # sync-gitee.yml mirrors it to Gitee together with the assets.
-          sha256sum uniterm-* > checksums.txt
+          sha256sum opsbox-* > checksums.txt
           cat checksums.txt
 
       - name: Determine release mode
@@ -487,16 +488,16 @@ jobs:
           prerelease: ${{ env.PRERELEASE == 'true' }}
           body_path: release_body.md
           files: |
-            uniterm-*.zip
-            uniterm-*.tar.gz
-            uniterm-*.exe
-            uniterm-*.dmg
-            uniterm-*.deb
-            uniterm-*.rpm
-            uniterm-*.apk
+            opsbox-*.zip
+            opsbox-*.tar.gz
+            opsbox-*.exe
+            opsbox-*.dmg
+            opsbox-*.deb
+            opsbox-*.rpm
+            opsbox-*.apk
             checksums.txt
         env:
-          GITHUB_TOKEN: ${{ secrets.PAT }}
+          GITHUB_TOKEN: ${{ secrets.PAT || github.token }}
   ## ---- Docker image: amd64 + arm64, pushed to Docker Hub ----
   ## Tag pushes (v*) publish <version>; stable releases additionally move
   ## latest. Manual runs publish the dev-<sha> tag only when the preview
@@ -543,7 +544,7 @@ jobs:
           # Docker tags conventionally drop the leading v of the git tag.
           # latest only follows stable releases: a pre-release version
           # (alpha / beta / rc, signalled by a hyphen) never moves it.
-          IMG=uniterm/uniterm
+          IMG=ducconit/opsbox
           if [ "${{ github.ref_type }}" = "tag" ]; then
             case "$VERSION" in
               *-*) echo "IMAGE_TAGS=${IMG}:${VERSION#v}" >> $GITHUB_ENV ;;
@@ -568,7 +569,7 @@ jobs:
         run: |
           # First published tag (dev-<sha>, or the version tag without v).
           FIRST_TAG="${IMAGE_TAGS%%,*}"
-          FIRST_TAG="${FIRST_TAG#uniterm/uniterm:}"
+          FIRST_TAG="${FIRST_TAG#ducconit/opsbox:}"
           # Export each platform as a standalone docker archive through the
           # docker-container builder created above, so the per-arch builds hit
           # the buildx cache instead of rebuilding from scratch. docker pull +
@@ -585,16 +586,16 @@ jobs:
             [ -n "$BUILDER" ] && BUILDER_FLAG="--builder ${BUILDER}"
             docker buildx build ${BUILDER_FLAG} --platform "linux/$arch" \
               --build-arg VERSION="${VERSION}" \
-              -t "uniterm/uniterm:${FIRST_TAG}" \
-              --output "type=docker,dest=uniterm-docker-${arch}-${VERSION}.tar" .
-            gzip -f "uniterm-docker-${arch}-${VERSION}.tar"
+              -t "ducconit/opsbox:${FIRST_TAG}" \
+              --output "type=docker,dest=opsbox-docker-${arch}-${VERSION}.tar" .
+            gzip -f "opsbox-docker-${arch}-${VERSION}.tar"
           done
-          ls -la uniterm-docker-*.tar.gz
+          ls -la opsbox-docker-*.tar.gz
 
       - name: Upload image archives
         uses: actions/upload-artifact@v4
         with:
           name: docker-image-archives
-          path: uniterm-docker-*.tar.gz
+          path: opsbox-docker-*.tar.gz
           retention-days: 1
           if-no-files-found: error
